@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>송도 포스코이앤씨 사옥 디오라마</title>
+<meta name="claude:search" content="송도국제도시 전체(8공구부터 1공구, 남쪽 공구까지)를 포스코이앤씨 사옥 중심으로 OpenStreetMap 실제 지도 데이터로 만든 3D 디오라마. 실제 건물 윤곽과 높이, 일방통행과 차로 수, 횡단보도, 버스정류장 위에서 신호를 지키는 차량과 걸어 다니는 보행자가 시뮬레이션된다. 시간대를 바꾸면 교통량과 유동인구, 조명이 달라지고 차량이나 보행자를 따라가는 거리 시점도 있다. 미니어처 도시, 교통 시뮬레이션, 건축 모형.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1218);--ink:light-dark(#12161c,#e8edf3);--mute:light-dark(#5a6472,#9aa6b4);--acc:#0a62b0;--line:light-dark(#e2e6eb,#232b36)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+header,section{max-width:1240px;margin:0 auto;padding:20px 20px 12px}
+h1{font-size:clamp(28px,4.4vw,44px);line-height:1.05;margin:0 0 6px;font-weight:900;letter-spacing:-.02em}
+header p{margin:0;color:var(--mute);max-width:72ch}
+#stage{position:relative;height:min(84vh,860px);min-height:480px;background:#cfe3ef;overflow:hidden}
+#stage canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;left:0;top:0;font-size:12px;font-weight:700;white-space:nowrap;color:#12161c;background:rgba(255,255,255,.92);padding:2px 8px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.18)}
+.lb.main{background:var(--acc);color:#fff;font-size:14px;padding:4px 11px}
+.lb.park{background:#3f7d3a;color:#fff}
+.lb.stn{background:#5c3f9e;color:#fff;font-size:11px}
+.lb.dist{background:#12161c;color:#fff;font-size:15px;padding:5px 12px}
+#load{position:absolute;inset:0;display:grid;place-items:center;color:#2b3a4a;font-weight:500;text-align:center}
+.card{position:absolute;background:rgba(255,255,255,.92);color:#12161c;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.14);padding:10px 14px}
+#hud{top:12px;left:12px;font-size:14px;line-height:1.45}
+#hud b{font-size:26px;font-weight:900;display:block;line-height:1.1}
+#hud .row{display:flex;gap:14px;margin-top:4px}
+#hud .row span{color:#5a6472}
+#hud .row strong{font-size:17px;color:#12161c}
+#views{top:12px;right:12px;display:flex;flex-wrap:wrap;gap:4px;padding:4px;max-width:calc(100% - 24px)}
+#info{right:12px;bottom:88px;max-width:290px;font-size:14px;display:none}
+#info h3{margin:0 0 2px;font-size:16px}
+#info p{margin:0;color:#5a6472}
+#ctrl{left:12px;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:6px 10px}
+#ctrl label{font-size:14px;color:#5a6472}
+#hour{flex:1 1 220px;accent-color:var(--acc);height:36px}
+button{font:inherit;font-size:14px;font-weight:500;color:#12161c;border:0;background:transparent;min-height:38px;padding:0 12px;border-radius:9px;cursor:pointer}
+button[aria-pressed=true]{background:var(--acc);color:#fff}
+button:hover{background:#e8eef5}button[aria-pressed=true]:hover{background:#0b56a0}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.grp{display:flex;gap:2px}
+section h2{font-size:24px;margin:8px 0 10px;line-height:1.2}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:28px}
+.cols ul{margin:0;padding-left:18px}
+.cols li{margin:4px 0}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:20px;padding:8px 0 18px}
+.figs b{display:block;font-size:32px;line-height:1.1;font-weight:900;color:var(--acc)}
+.figs span{color:var(--mute);font-size:14px}
+.note{color:var(--mute);font-size:13px;border-top:1px solid var(--line);margin-top:24px;padding:14px 0 40px}
+.note a{color:inherit}
+@media(max-width:640px){#hud b{font-size:20px}#info{bottom:132px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>송도 포스코이앤씨 사옥 디오라마</h1>
+  <p>실제 지도 데이터(OpenStreetMap)로 송도국제도시 전체를 옮겼습니다. 8공구부터 사옥, 센트럴파크, 1공구, 남쪽 공구까지 한 판에 이어지는 건물 윤곽·높이, 차로 수와 일방통행, 연석·보도·가로수, 공원 산책로와 다리 위로 차와 사람이 움직입니다. 건물을 누르면 정보가 나옵니다.</p>
+</header>
+
+<div id="stage">
+  <div id="load">지도 데이터를 불러오는 중… <span id="pct"></span></div>
+  <div id="labels"></div>
+  <div class="card" id="hud">
+    <b id="clock">08:30</b>
+    <div class="row"><span>차량 <strong id="nCars">0</strong>대</span><span>보행자 <strong id="nPeds">0</strong>명</span></div>
+    <div class="row"><span id="mood">출근 시간대</span></div>
+  </div>
+  <div class="card grp" id="views" role="group" aria-label="시점">
+    <button data-v="all" aria-pressed="true">전경</button>
+    <button data-v="hq" aria-pressed="false">사옥</button>
+    <button data-v="park" aria-pressed="false">센트럴파크</button>
+    <button data-v="car" aria-pressed="false">차량 따라가기</button>
+    <button data-v="ped" aria-pressed="false">보행자 시점</button>
+  </div>
+  <div class="card" id="info"><h3 id="iName"></h3><p id="iBody"></p></div>
+  <div class="card" id="ctrl">
+    <label for="hour">시각</label>
+    <input type="range" id="hour" min="0" max="23.99" step="0.05" value="8.5">
+    <div class="grp" role="group" aria-label="재생 속도">
+      <button id="play" aria-pressed="true">재생</button>
+      <button data-s="1" aria-pressed="true">1×</button>
+      <button data-s="4" aria-pressed="false">4×</button>
+      <button data-s="20" aria-pressed="false">20×</button>
+    </div>
+    <button id="now">지금 시각</button>
+    <button id="lbBtn" aria-pressed="true">라벨</button>
+  </div>
+</div>
+
+<section>
+  <div class="figs" id="figs"></div>
+  <div class="cols">
+    <div>
+      <h2>실제 데이터로 만든 것</h2>
+      <ul>
+        <li>건물 윤곽·높이: OSM 건물 데이터. 사옥은 아트리움 포디움 위 39층(185m) 쌍둥이 타워로, 짙은 청색 유리와 비스듬히 잘린 꼭대기를 사진을 참고해 표현했습니다.</li>
+        <li>도로: 차로 수와 일방통행 방향을 OSM 태그 그대로 적용해, 왕복 도로는 우측통행, 분리 차로는 한 방향으로만 달립니다.</li>
+        <li>횡단보도·버스정류장·지하철 출입구, 센트럴파크 수로와 산책로·보행교, 해안선과 바다.</li>
+        <li>보행자는 실제 보행로와 공원 산책로, 도로 옆 보도를 따라 걷습니다.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>시뮬레이션인 것</h2>
+      <ul>
+        <li>교통량·유동인구: 실시간 정보가 아니라, 출퇴근·점심 시간에 몰리는 일반적인 도심 평일 패턴으로 시간대별 규모를 바꿉니다.</li>
+        <li>신호: OSM에 신호가 표시된 교차로와 간선도로가 만나는 교차로를 신호 교차로로 보고, 70초 주기 2현시로 돌립니다. 실제 신호 주기와는 다를 수 있습니다.</li>
+        <li>높이 태그가 없는 건물은 용도별 평균 높이로 추정했습니다(건물을 누르면 표시).</li>
+        <li>연석·보도·가로수 띠는 도로 폭에 맞춰 규칙적으로 생성했고, 공원과 단지 안 나무 위치는 임의 배치입니다.</li>
+        <li>모형 범위는 요청하신 경계선(송도국제도시 매립지, 인천신항 배후단지·11공구 제외)을 지도에 맞춰 옮긴 것으로, 수 m~수십 m 오차가 있습니다.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="note">지도 데이터 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL). <span id="srcDate"></span> OSM에 아직 그려지지 않은 건물은 모형에도 없습니다.</p>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
