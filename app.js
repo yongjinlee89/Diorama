@@ -1,4 +1,4 @@
-/* 송도 포스코이앤씨 사옥 디오라마 — wide area
+/* 송도 디오라마 — wide area
    World units: metres. x = east, z = south, origin at the HQ podium. */
 {
 const $ = id => document.getElementById(id);
@@ -27,7 +27,7 @@ async function loadData(){
 loadData().then(start).catch(err => { $('load').textContent = '지도 데이터를 불러오지 못했습니다: ' + err.message; console.error(err); });
 
 function start(D){
-$('srcDate').textContent = `데이터 기준일 ${D.src.split(', ')[1] || ''}.`;
+if($('srcDate')) $('srcDate').textContent = ` · ${D.src.split(', ')[1] || ''}`;
 
 /* ================= renderer ================= */
 const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance', logarithmicDepthBuffer:true});
@@ -2961,7 +2961,6 @@ function addLabel(text, x, y, z, cls, maxDist=4000){
 }
 const towersB = D.buildings.filter(b => HQ_TOWERS.includes(b.id));
 const hqC = (() => { const ps = towersB.flatMap(b => b.p); return ps.length ? new THREE.Vector3(ps.reduce((s,p)=>s+p[0],0)/ps.length, Math.max(...towersB.map(b=>b.h)) + 26, ps.reduce((s,p)=>s+p[1],0)/ps.length) : new THREE.Vector3(0, 200, 0); })();
-addLabel('포스코이앤씨 사옥', hqC.x, hqC.y, hqC.z, 'main', 1e9);
 {
   const seen = new Set();
   const big = D.buildings.filter(b => b.n && !isHQ(b.id) && b.h >= 120).sort((a,b) => b.h - a.h);
@@ -3039,7 +3038,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   const km = D.roads.reduce((s,r,i)=>s+roadPaths[i].len,0)/1000;
   const figs = [[D.buildings.length.toLocaleString() + '동', '실제 건물 윤곽'], [km.toFixed(0) + 'km', '차도 (차로·일방 반영)'],
     [D.signals.length + '곳', '신호 교차로'], [D.crossings.length + '곳', '횡단보도'], [trees.length.toLocaleString() + '그루', '나무 (공원·가로수)']];
-  $('figs').innerHTML = figs.map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('');
+  if($('figs')) $('figs').innerHTML = figs.map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('');
 }
 
 /* ================= state & controls ================= */
@@ -3139,7 +3138,7 @@ function frame(){
     $('clock').textContent = fmtH(state.hour);
     $('nCars').textContent = cars.length.toLocaleString();
     $('nPeds').textContent = peds.length.toLocaleString();
-    $('mood').textContent = moodOf(state.hour) + ' · 시뮬레이션';
+    $('mood').textContent = moodOf(state.hour);
     if(document.activeElement !== hourEl) hourEl.value = state.hour;
   }
   requestAnimationFrame(frame);
