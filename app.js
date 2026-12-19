@@ -1737,7 +1737,7 @@ const nearRoad = (() => {
   };
   // sign atlas: 4 rows (one per floor style) of mixed Korean shop signs, tiled horizontally along each facade
   const SHOPS = ['카페','편의점','약국','치킨','병원','학원','부동산','미용실','은행','베이커리','안경','피자','김밥','PC방','치과','한의원','태권도','세탁','꽃집','마트','국밥','스시','버거','헬스','네일','수학학원','영어학원','소아과','안과','노래방','떡볶이','고기','갈비','삼겹살','커피','분식','휴대폰','정형외과','피부과','이비인후과'];
-  const SIGNC = ['#3a3f45','#4a5058','#2f343a','#5b6168','#e9ecef','#d7dbe0'];
+  const SIGNC = ['#c62828','#1565c0','#f9a825','#2e7d32','#ef6c00','#6a1b9a','#00838f','#ad1457','#f5f5f5','#263238','#d84315','#0d47a1'];
   const signAtlas = canvasTex(2048, 256, (g, w, h) => {
     g.clearRect(0,0,w,h);
     for(let row=0; row<4; row++){
@@ -1816,6 +1816,8 @@ const nearRoad = (() => {
         const floors = big ? 0 : Math.min(Math.floor(b.h/4) - 1, 6);
         const u0 = Math.random()*8;
         signWall(signs, A, B, 5.7, 6.9, nx, nz, .2, u0, 0);
+        // upper floors of 상가: a signboard band under every window row (blank boards, the real names sit on top of them)
+        for(let f=1; f<=floors; f++) signWall(signs, A, B, f*4 + 2.2, f*4 + 3.3, nx, nz, .2, u0 + f*1.7, f % 4);
       }
       // vertical fins on taller office/hotel facades
       if(!resi && b.h > 40 && L > 12){
@@ -1905,7 +1907,7 @@ const nearRoad = (() => {
     for(const it of items){
       if(it.skip) continue;
       const [cx0, cy0, cw] = it.cell, sc = it.big ? 2.6 : 1;
-      let H = 1.15*sc, W = cw/RH*1.15*sc;
+      let H = 1.5*sc, W = cw/RH*1.5*sc;
       if(W > it.L*.95){ const k = it.L*.95/W; W *= k; H *= k; }
       // floor: ground-floor fascia ~4 m, upper floors every 4 m; big stores near the roofline
       let y0 = it.big ? Math.max(4, Math.min(it.b.h - H - 1, 12)) : it.lv > 0 ? it.lv*4 + 2.6 : Math.min(4.1, it.b.h - H - .3);
