@@ -180,8 +180,23 @@ const AREA = {
   build:{c:0xd6cab3, y:.08}, sand:{c:0xe6d9b3, y:.08}, lot:{c:0xb8bbbf, y:.12}, grass:{c:0xb3d293, y:.14}, golf:{c:0x9fcf7a, y:.14},
   park:{c:0xa6cc86, y:.18}, play:{c:0xd5bf9b, y:.22}, water:{c:0x6ab0d8, y:.3}, pier:{c:0xcfc7b8, y:.45},
 };
-const waterMat = flat(AREA.water.c, {roughness:.08, metalness:.3, envMap:envTex, envMapIntensity:.6});
-const seaMat = flat(AREA.sea.c, {roughness:.1, metalness:.3, envMap:envTex, envMapIntensity:.6, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2});
+// rippling water: a tileable normal map built from summed sine waves; two copies scroll in different directions each frame
+const waveNormal = (() => {
+  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), im = g.createImageData(N, N), W = [];
+  for(let k=0;k<14;k++) W.push([1 + (Math.random()*7|0), (Math.random()*7|0) - 3, Math.random()*6.28, .6/(1 + k*.35)]);
+  const hgt = (x, y) => W.reduce((h, [a, b, ph, amp]) => h + amp*Math.sin((a*x + b*y)/N*Math.PI*2 + ph), 0);
+  for(let y=0;y<N;y++) for(let x=0;x<N;x++){
+    const dx = hgt(x+1, y) - hgt(x-1, y), dy = hgt(x, y+1) - hgt(x, y-1), L = Math.hypot(dx, dy, 1.6), i = (y*N + x)*4;
+    im.data[i] = (-dx/L*.5 + .5)*255; im.data[i+1] = (-dy/L*.5 + .5)*255; im.data[i+2] = (1.6/L*.5 + .5)*255; im.data[i+3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+})();
+const waveA = waveNormal, waveB = waveNormal.clone(); waveB.needsUpdate = true;
+waveA.repeat.set(1/14, 1/14); waveB.repeat.set(1/37, 1/37);
+const waterMat = flat(AREA.water.c, {roughness:.05, metalness:.35, envMap:envTex, envMapIntensity:.6, normalMap:waveA, normalScale:new THREE.Vector2(.45, .45)});
+const seaMat = flat(AREA.sea.c, {roughness:.08, metalness:.35, envMap:envTex, envMapIntensity:.6, normalMap:waveB, normalScale:new THREE.Vector2(.6, .6), polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2});
 const areaBuckets = {};
 const waterList = [], greenList = [], resList = [], lotList = [];
 for(const a of D.areas){
@@ -387,11 +402,17 @@ D.roads.forEach((r, i) => {
   }
 });
 for(const g of Object.values(roadAcc)) accMesh(g, new THREE.MeshStandardMaterial({map:roadTexture(g.l, g.ow, g.minor), roughness:.95, side:THREE.DoubleSide}));
-const paverTex = canvasTex(128, 128, (g, w, h) => {
-  g.fillStyle = '#d9d5cc'; g.fillRect(0,0,w,h);
-  g.strokeStyle = '#c4beb2'; g.lineWidth = 2;
-  for(let y=0;y<h;y+=16){ for(let x=(y/16)%2*16; x<w; x+=32) g.strokeRect(x, y, 32, 16); }
+const paverTex = canvasTex(256, 256, (g, w, h) => {
+  g.fillStyle = '#b9b2a6'; g.fillRect(0,0,w,h);                                        // joint sand
+  const TONES = ['#dcd7cd','#d4cec3','#e2ddd3','#cfc8bb','#d8d1c4','#c9c2b6','#e0dacf','#bfb3a3'];
+  for(let y=0;y<h;y+=32) for(let x=-((y/32)%2)*32; x<w; x+=64){
+    g.fillStyle = TONES[Math.random()*TONES.length|0]; g.fillRect(x+2, y+2, 60, 28);
+    g.fillStyle = 'rgba(255,255,255,.22)'; g.fillRect(x+2, y+2, 60, 2); g.fillRect(x+2, y+2, 2, 28);   // chamfer highlight
+    g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(x+2, y+28, 60, 2); g.fillRect(x+60, y+2, 2, 28);       // chamfer shadow
+  }
+  for(let i=0;i<2600;i++){ g.fillStyle = `rgba(${Math.random()<.5 ? '0,0,0' : '255,255,255'},${Math.random()*.08})`; g.fillRect(Math.random()*w, Math.random()*h, 1.5, 1.5); }
 });
+paverTex.anisotropy = 8;
 accMesh(walkAcc, new THREE.MeshStandardMaterial({map:paverTex, roughness:.95, side:THREE.DoubleSide}));
 accMesh(curbTop, flat(0xeceae4, {side:THREE.DoubleSide}));
 accMesh(curbSide, flat(0xbdb9b0, {side:THREE.DoubleSide}));
@@ -1971,6 +1992,12 @@ const nearRoad = (() => {
 
 /* ================= trees ================= */
 const trees = [];
+// events (sites from the Kakao map labels 잔디광장 / UN광장): open lawn kept clear of trees
+const EVENTS = [
+  {k:'concert', name:'버스킹 공연', x:347, z:-157, r:26, h0:12, h1:22, face:-2.5},
+  {k:'market', name:'플리마켓', x:416, z:55, r:24, h0:10, h1:19, face:.6},
+];
+const inEvent = (x, z) => EVENTS.some(e => Math.hypot(x - e.x, z - e.z) < e.r + 4);
 const MAXTREES = 95000;
 /* ================= Central Park terrain: grassy mounds and hills (paths, water and buildings kept clear) ================= */
 const MOUNDS = [];
@@ -2194,24 +2221,36 @@ scatter(resList.filter(g => g.t !== 'res'), 420, 1500);
    0 broadleaf: three overlapping leaf clumps   1 pine: stacked cones on a red-brown trunk
    2 zelkova: wide vase-shaped crown             3 ginkgo: narrow upright crown */
 {
-  const clump = (r, x, y, z, det = 1) => { const g = new THREE.IcosahedronGeometry(r, det); g.translate(x, y, z); return g; };
+  const clump = (r, x, y, z, det = 1) => {
+    const g = new THREE.IcosahedronGeometry(r, det), P = g.attributes.position;
+    for(let i=0;i<P.count;i++){ const k = 1 + (Math.sin(P.getX(i)*7.1 + P.getY(i)*3.3) * Math.cos(P.getZ(i)*5.7))*.13; P.setXYZ(i, P.getX(i)*k, P.getY(i)*k, P.getZ(i)*k); }
+    g.translate(x, y, z); return g;
+  };
+  // vertex colours: lower leaves in their own shade, top catches the sun (multiplies the per-tree tint)
+  const shade = (g) => { g = g.index ? g.toNonIndexed() : g; const P = g.attributes.position; g.computeBoundingBox(); const y0 = g.boundingBox.min.y, y1 = g.boundingBox.max.y;
+    const C = new Float32Array(P.count*3); for(let i=0;i<P.count;i++){ const t = (P.getY(i) - y0)/Math.max(.01, y1 - y0), v = .62 + .5*t; C[i*3] = v*.97; C[i*3+1] = v; C[i*3+2] = v*.92; }
+    g.setAttribute('color', new THREE.BufferAttribute(C, 3)); g.computeVertexNormals(); return g; };
   const crownGeo = [
-    mergeGeo([clump(2.2, 0, 4.6, 0), clump(1.7, 1.3, 4.0, .6), clump(1.6, -1.1, 4.2, -.8), clump(1.4, .2, 5.9, -.3)]),
-    mergeGeo([0, 1, 2, 3].map(k => { const g = new THREE.ConeGeometry(2.3 - k*.5, 2.4, 8); g.translate(0, 3.2 + k*1.45, 0); return g; })),
-    mergeGeo([(() => { const g = new THREE.SphereGeometry(2.6, 9, 6); g.scale(1.15, .7, 1.15); g.translate(0, 5.2, 0); return g; })(), clump(1.5, 1.4, 4.4, 0, 0), clump(1.5, -1.4, 4.4, 0, 0)]),
-    (() => { const g = new THREE.SphereGeometry(1.5, 8, 7); g.scale(1, 2.2, 1); g.translate(0, 5.0, 0); return g; })(),
+    mergeGeo([clump(2.2, 0, 4.6, 0), clump(1.7, 1.3, 4.0, .6), clump(1.6, -1.1, 4.2, -.8), clump(1.4, .2, 5.9, -.3),
+      clump(1.2, 1.5, 5.3, -.9), clump(1.15, -1.4, 5.2, .9), clump(1.0, .6, 3.6, -1.5), clump(.95, -.4, 6.6, .5)].map(shade)),
+    mergeGeo([0, 1, 2, 3, 4].map(k => { const g = new THREE.ConeGeometry(2.4 - k*.45, 2.2, 9); g.rotateY(k*.7); g.translate(rnd(-.12, .12), 3.0 + k*1.25, rnd(-.12, .12)); return shade(g); })),
+    mergeGeo([(() => { const g = new THREE.SphereGeometry(2.6, 12, 8); g.scale(1.15, .7, 1.15); g.translate(0, 5.2, 0); return shade(g); })(),
+      clump(1.5, 1.4, 4.4, 0, 1), clump(1.5, -1.4, 4.4, 0, 1), clump(1.3, 0, 4.5, 1.4, 1), clump(1.3, 0, 4.5, -1.4, 1), clump(1.2, 0, 6.2, 0, 1)].map(g => g.attributes.color ? g : shade(g))),
+    mergeGeo([(() => { const g = new THREE.SphereGeometry(1.5, 10, 9); g.scale(1, 2.2, 1); g.translate(0, 5.0, 0); return shade(g); })(), shade(clump(.9, .5, 6.6, .2)), shade(clump(.85, -.45, 4.2, -.3))]),
   ];
   const trunkGeo = mergeGeo([
     (() => { const g = new THREE.CylinderGeometry(.2, .32, 3.6, 6); g.translate(0, 1.8, 0); return g; })(),
     (() => { const g = new THREE.CylinderGeometry(.07, .12, 1.8, 4); g.rotateZ(.7); g.translate(.55, 3.6, 0); return g; })(),
     (() => { const g = new THREE.CylinderGeometry(.07, .12, 1.6, 4); g.rotateZ(-.6); g.rotateY(2); g.translate(-.3, 3.5, .4); return g; })(),
+    (() => { const g = new THREE.CylinderGeometry(.05, .09, 1.4, 4); g.rotateZ(.55); g.rotateY(-2.2); g.translate(-.2, 3.1, -.5); return g; })(),
+    (() => { const g = new THREE.CylinderGeometry(.05, .08, 1.2, 4); g.rotateZ(-.5); g.rotateY(.9); g.translate(.35, 4.2, .35); return g; })(),
   ]);
   const HUE = [[.24, .32, .45, .27, .4], [.3, .38, .35, .2, .3], [.22, .28, .45, .3, .42], [.17, .22, .55, .35, .48]];
   const byKind = [[], [], [], []];
   // nothing grows on the sea or in the lakes (mapped OSM trees and scattered greens included)
-  for(let i = trees.length - 1; i >= 0; i--) if(inWater(trees[i][0], trees[i][1])) trees.splice(i, 1);
+  for(let i = trees.length - 1; i >= 0; i--) if(inWater(trees[i][0], trees[i][1]) || inEvent(trees[i][0], trees[i][1])) trees.splice(i, 1);
   trees.forEach(t => byKind[t[3] || 0].push(t));
-  const mats = [flat(0xffffff, {flatShading:true, roughness:.9}), flat(0xffffff, {flatShading:true, roughness:.9}), flat(0xffffff, {flatShading:true, roughness:.9}), flat(0xffffff, {flatShading:true, roughness:.9})];
+  const mats = [0, 1, 2, 3].map(() => flat(0xffffff, {flatShading:true, roughness:.9, vertexColors:true}));
   const trunkAll = new THREE.InstancedMesh(trunkGeo, flat(0x6b4a33), trees.length);
   let ti = 0;
   byKind.forEach((list, kind) => {
@@ -2351,9 +2390,12 @@ const CAR_COLORS = [0xf4f4f2,0xf4f4f2,0xd9dde1,0xb8bec5,0x2a2e35,0x1d2430,0x2647
 const G = (w,h,d,x,y) => { const g = new THREE.BoxGeometry(w,h,d); g.translate(x,y,0); return g; };
 // merge non-indexed geometries (position + normal)
 function mergeGeo(list){
-  const pos = [], nor = [];
-  for(const g0 of list){ const g = g0.index ? g0.toNonIndexed() : g0; if(!g.attributes.normal) g.computeVertexNormals(); pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); return g;
+  const pos = [], nor = [], colr = [], anyC = list.some(g => g.attributes.color);
+  for(const g0 of list){ const g = g0.index ? g0.toNonIndexed() : g0; if(!g.attributes.normal) g.computeVertexNormals(); pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array);
+    if(anyC){ if(g.attributes.color) colr.push(...g.attributes.color.array); else for(let i=0;i<g.attributes.position.count;i++) colr.push(1, 1, 1); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  if(anyC) g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+  return g;
 }
 // side profile extruded across the width (x = length, y = up)
 const profileGeo = (pts, width, y0 = 0) => {
@@ -2714,6 +2756,44 @@ const setLimb = (mesh, idx, base, px, py, pz, ang) => { limbT.makeTranslation(px
 const CLOTHES = [0x22252b,0x3a4a5e,0xe8e4dc,0x7a2e2e,0x2e5a7a,0x9a8a6a,0x55606b,0xd4d0c6,0x1d1f24,0xb0473a,0x6a7d4f];
 for(let i=0;i<MAXPED;i++) pedBody.setColorAt(i, col.setHex(CLOTHES[i % CLOTHES.length]));
 const peds = [];
+// event props and crowd layouts
+for(const e of EVENTS){
+  const grp = new THREE.Group(), gy = MOUNDS.length ? groundH(e.x, e.z) : 0;
+  const fx = Math.cos(e.face), fz = Math.sin(e.face);            // direction the stage faces / market axis
+  e.crowd = [];
+  if(e.k === 'concert'){
+    const sx = e.x - fx*14, sz = e.z - fz*14, yaw = -Math.atan2(fz, fx);
+    const stage = new THREE.Mesh(new THREE.BoxGeometry(6, 1, 10), flat(0x2b2f36)); stage.position.set(sx, gy + .5 + .3, sz); stage.rotation.y = yaw; grp.add(stage);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(6.4, .3, 10.4), flat(0xf2f2f2)); roof.position.set(sx, gy + 6.2, sz); roof.rotation.y = yaw; grp.add(roof);
+    for(const [a, b] of [[-3, -5], [-3, 5], [3, -5], [3, 5]]){ const post = new THREE.Mesh(new THREE.BoxGeometry(.25, 5.6, .25), flat(0x9aa0a6, {metalness:.6})); post.position.set(sx + a*Math.cos(yaw) + b*Math.sin(yaw), gy + 3.4, sz - a*Math.sin(yaw) + b*Math.cos(yaw)); grp.add(post); }
+    for(const b of [-6, 6]){ const spk = new THREE.Mesh(new THREE.BoxGeometry(1, 2.4, 1), flat(0x15171a)); spk.position.set(sx + b*Math.sin(yaw) + fx*1.5, gy + 1.8, sz + b*Math.cos(yaw) + fz*1.5); spk.rotation.y = yaw; grp.add(spk); }
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.6), new THREE.MeshStandardMaterial({map: canvasTex(512, 96, (g, w, h) => { g.fillStyle = '#c62f52'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.font = '700 54px "Noto Sans KR", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('센트럴파크 버스킹', w/2, h/2 + 2); }), side:THREE.DoubleSide}));
+    banner.position.set(sx + fx*.2, gy + 5.2, sz + fz*.2); banner.rotation.y = yaw + Math.PI/2; grp.add(banner);
+    // performers on stage, audience in a fan in front
+    for(let i=0;i<3;i++) e.crowd.push({x: sx + fx*.5 + Math.sin(yaw)*(i - 1)*2.2, z: sz + fz*.5 + Math.cos(yaw)*(i - 1)*2.2, yaw: yaw, ph: i, cheer: false});
+    for(let row=0; row<9; row++) for(let j=-(5 + row); j<=5 + row; j++){
+      if(Math.random() < .2) continue;
+      const d = 5 + row*1.3 + rnd(-.3, .3), a = j*.065 + rnd(-.03, .03), dx = Math.cos(e.face + a), dz = Math.sin(e.face + a);
+      const x = sx + dx*d, z = sz + dz*d;
+      e.crowd.push({x, z, yaw: -Math.atan2(-dz, -dx), ph: Math.random()*6, cheer: Math.random() < .18});
+    }
+    // the performers stand 1 m up on the stage
+    for(let i=0;i<3;i++) e.crowd[i].stage = true;
+  } else {
+    const tentMat = [0xf5f5f5, 0xe6eef6, 0xf3e6d6].map(c => flat(c, {side:THREE.DoubleSide})), tableMat = flat(0x8b6b4a);
+    const ring = (rr, n) => { for(let i=0;i<n;i++){ const a = i/n*Math.PI*2, x = e.x + Math.cos(a)*rr, z = e.z + Math.sin(a)*rr*.55, yaw = -a;
+      const tent = new THREE.Mesh(new THREE.ConeGeometry(2.1, 1.1, 4, 1, true), tentMat[i % 3]); tent.position.set(x, gy + 3.1, z); tent.rotation.y = yaw + Math.PI/4; grp.add(tent);
+      for(const [a2, b2] of [[-1.4, -1.4], [-1.4, 1.4], [1.4, -1.4], [1.4, 1.4]]){ const pole = new THREE.Mesh(new THREE.CylinderGeometry(.04, .04, 2.6, 4), flat(0xb0b4b8)); pole.position.set(x + a2*Math.cos(yaw) - b2*Math.sin(yaw), gy + 1.3 + .3, z + a2*Math.sin(yaw) + b2*Math.cos(yaw)); grp.add(pole); }
+      const table = new THREE.Mesh(new THREE.BoxGeometry(2.2, .8, .9), tableMat); table.position.set(x, gy + .7, z); table.rotation.y = yaw; grp.add(table);
+      const goods = new THREE.Mesh(new THREE.BoxGeometry(1.8, .25, .6), flat([0xd9534f, 0x5bc0de, 0xf0ad4e, 0x5cb85c][i % 4])); goods.position.set(x, gy + 1.22, z); goods.rotation.y = yaw; grp.add(goods);
+      e.crowd.push({x: x - Math.cos(a)*1.0, z: z - Math.sin(a)*.55, yaw: -(a + Math.PI), ph: i, v: 0, rr: rr - 1, static: true});
+    } };
+    ring(17, 14); ring(9, 8);
+    for(let i=0;i<110;i++) e.crowd.push({rr: rnd(11, 15) * (Math.random() < .3 ? .55 : 1), v: rnd(.6, 1.2)*(Math.random() < .5 ? 1 : -1), ph: Math.random()*6.28});
+  }
+  scene.add(grp); e.stuff = grp;
+  e.lbl = addLabelLater(e.name, e.x, gy + 12, e.z);
+}
 const hotspots = [[0, 0], ...(D.entrances || []).map(e => [e[0], e[1]])];
 function spawnPed(){
   const foot = Math.random() < .5 && walkable.length;
@@ -2768,6 +2848,26 @@ function drawPeds(t){
     setLimb(pedShoe, k*2, m4, 0, .9, .1, sw); setLimb(pedShoe, k*2+1, m4, 0, .9, -.1, -sw);
     setLimb(pedArms, k*2, m4, 0, 1.43, .23, -sw*.8); setLimb(pedArms, k*2+1, m4, 0, 1.43, -.23, sw*.8);
     k++;
+  }
+  // event crowds (only while the event runs): audience bobbing and clapping, market-goers drifting between stalls
+  for(const e of EVENTS){
+    const on = state.hour >= e.h0 && state.hour < e.h1; if(e.lbl) e.lbl.el.style.display = on ? '' : 'none';
+    if(e.stuff) e.stuff.visible = on;
+    if(!on) continue;
+    for(const a of e.crowd){
+      if(k >= MAXPED) break;
+      let x = a.x, z = a.z, yaw = a.yaw, sw = 0, bob = 0, arm = 0;
+      if(e.k === 'concert'){ bob = Math.max(0, Math.sin(t*4.2 + a.ph))*.07; arm = a.cheer ? 2.6 + Math.sin(t*6 + a.ph)*.3 : Math.sin(t*8 + a.ph)*.35; }
+      else if(!a.static){ const u = t*.08*a.v + a.ph; x = e.x + Math.cos(u)*a.rr; z = e.z + Math.sin(u)*a.rr*.55; yaw = -(u + Math.PI/2)*Math.sign(a.v || 1); sw = Math.sin(t*Math.abs(a.v)*4.5 + a.ph)*.45; }
+      const gy = (MOUNDS.length ? groundH(x, z) : 0) + (a.stage ? 1.1 : 0);
+      q.setFromAxisAngle(up, yaw);
+      m4.compose(v3.set(x, gy + .72 + bob, z), q, one);
+      pedBody.setMatrixAt(k, m4); pedHead.setMatrixAt(k, m4); pedHair.setMatrixAt(k, m4);
+      setLimb(pedLegs, k*2, m4, 0, .9, .1, sw); setLimb(pedLegs, k*2+1, m4, 0, .9, -.1, -sw);
+      setLimb(pedShoe, k*2, m4, 0, .9, .1, sw); setLimb(pedShoe, k*2+1, m4, 0, .9, -.1, -sw);
+      setLimb(pedArms, k*2, m4, 0, 1.43, .23, e.k === 'concert' ? arm : -sw*.8); setLimb(pedArms, k*2+1, m4, 0, 1.43, -.23, e.k === 'concert' ? arm : sw*.8);
+      k++;
+    }
   }
   pedBody.count = pedHead.count = pedHair.count = k; pedLegs.count = pedArms.count = pedShoe.count = k*2;
   for(const m of [pedBody, pedHead, pedHair, pedLegs, pedArms, pedShoe]) m.instanceMatrix.needsUpdate = true;
@@ -2995,6 +3095,7 @@ function updateShadow(){
 
 /* ================= labels ================= */
 const labels = [];
+function addLabelLater(text, x, y, z){ const o = {el: {style: {}}}; (window.__lblQ ||= []).push([o, text, x, y, z]); return o; }
 function addLabel(text, x, y, z, cls, maxDist=4000){
   const el = document.createElement('div');
   el.className = 'lb' + (cls ? ' ' + cls : ''); el.textContent = text;
@@ -3021,6 +3122,7 @@ const hqC = (() => { const ps = towersB.flatMap(b => b.p); return ps.length ? ne
   }
   for(const [n, {g}] of parks) addLabel(n, (g.b[0]+g.b[2])/2, 14, (g.b[1]+g.b[3])/2, 'park', 3500);
   for(const [x, z, n] of D.stations || []) addLabel(n, x, 12, z, 'stn', 2200);
+  for(const [o, n, x, y, z] of window.__lblQ || []){ addLabel(n, x, y, z, 'ev', 1800); o.el = labels[labels.length - 1].el; }
 }
 
 /* ================= views ================= */
@@ -3147,6 +3249,7 @@ function frame(){
     for(let j=0;j<6 && peds.length < tp;j++) spawnPed();
   }
   drawCars(); drawPeds(simT); updateLamps(simT); applyTime(state.hour);
+  { const tw = performance.now()/1000; waveA.offset.set(tw*.011, tw*.007); waveB.offset.set(-tw*.006, tw*.009); }
 
   if(follow){
     const o = follow.obj;
