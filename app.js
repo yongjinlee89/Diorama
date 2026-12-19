@@ -31,7 +31,7 @@ if($('srcDate')) $('srcDate').textContent = ` · ${D.src.split(', ')[1] || ''}`;
 
 /* ================= renderer ================= */
 const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance', logarithmicDepthBuffer:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 640 ? 1.5 : 1.75));   // phones: fewer pixels, steadier frame rate
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputEncoding = THREE.sRGBEncoding;
@@ -3000,7 +3000,12 @@ function setView(v){
   } else if(v === 'ped'){
     const pool = peds.filter(p => p.net === 'r' && p.x !== undefined && Math.hypot(p.x - hqC.x, p.z - hqC.z) < 500);
     follow = {kind:'ped', obj: pick(pool.length ? pool : peds)};
-  } else { camGoal.pos.set(...VIEWS[v].pos); camGoal.tgt.set(...VIEWS[v].tgt); camGoal.t = 1; }
+  } else {
+    camGoal.pos.set(...VIEWS[v].pos); camGoal.tgt.set(...VIEWS[v].tgt); camGoal.t = 1;
+    // a tall phone screen sees less width: pull the overview back so all of Songdo fits across
+    const asp = stage.clientWidth / Math.max(1, stage.clientHeight);
+    if(v === 'all' && asp < 1) camGoal.pos.sub(camGoal.tgt).multiplyScalar(Math.min(2, .85/asp)).add(camGoal.tgt);
+  }
   controls.enabled = !follow;
   state.view = v;
 }

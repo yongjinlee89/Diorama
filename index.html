@@ -16,7 +16,7 @@ header,section{max-width:1240px;margin:0 auto;padding:20px 20px 12px}
 h1{font-size:clamp(28px,4.4vw,44px);line-height:1.05;margin:0 0 6px;font-weight:900;letter-spacing:-.02em}
 header p{margin:0;color:var(--mute);max-width:72ch}
 html,body{height:100%;overflow:hidden}
-#stage{position:fixed;inset:0;background:#cfe3ef;overflow:hidden}
+#stage{position:fixed;inset:0;height:100dvh;background:#cfe3ef;overflow:hidden}
 #attr{position:absolute;right:8px;bottom:2px;font-size:10px;color:#3d4955;opacity:.8;z-index:2}#attr a{color:inherit}
 #stage canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
 #labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
@@ -53,7 +53,14 @@ section h2{font-size:24px;margin:8px 0 10px;line-height:1.2}
 .figs span{color:var(--mute);font-size:14px}
 .note{color:var(--mute);font-size:13px;border-top:1px solid var(--line);margin-top:24px;padding:14px 0 40px}
 .note a{color:inherit}
-@media(max-width:640px){#hud b{font-size:20px}#info{bottom:132px}}
+@media(max-width:640px){
+  #hud{top:8px;left:8px;padding:7px 10px;font-size:12px}#hud b{font-size:20px}#hud .row{gap:10px;margin-top:2px}#hud .row strong{font-size:14px}
+  #views{top:auto;bottom:104px;left:8px;right:8px;max-width:none;justify-content:center}
+  #ctrl{left:8px;right:8px;bottom:14px;gap:4px 6px;padding:4px 8px}
+  #ctrl label{display:none}#hour{flex:1 1 100%;height:28px}
+  button{font-size:13px;min-height:34px;padding:0 9px}
+  #info{bottom:156px;left:8px;right:8px;max-width:none}
+}
 </style>
 </head>
 <body>
