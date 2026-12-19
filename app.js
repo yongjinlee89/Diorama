@@ -777,7 +777,27 @@ FSTYLE.curtain = [canvasTex(256, 256, (g) => {
   for(let i=0;i<16;i++) for(let j=0;j<8;j++){ const s = .85 + Math.random()*.3; g.fillStyle = `rgb(${58*s|0},${108*s|0},${158*s|0})`; g.fillRect(i*16+1, j*32+2, 14, 29); }
   g.fillStyle = 'rgba(215,225,235,.6)'; for(let j=0;j<8;j++) g.fillRect(0, j*32, 256, 2);
 }), 1.5, 4.0, 0xffffff, {roughness:.08, metalness:.55, envMap:envTex, envMapIntensity:1.1}];
+// 송도 더샵 센트럴파크 1차 (roadview 2025-08): blue glass, every floor a white balcony slab that bows out in shallow
+// scallops, offset floor to floor, so the tower reads as fish scales
+FSTYLE.scaleGlass = [canvasTex(256, 256, (g) => {
+  g.fillStyle = '#4e7fb0'; g.fillRect(0, 0, 256, 256);
+  for(let i=0;i<8;i++) for(let j=0;j<8;j++){ const s = .85 + Math.random()*.3; g.fillStyle = `rgb(${84*s|0},${134*s|0},${184*s|0})`; g.fillRect(i*32+2, j*32+6, 28, 24); }
+  g.strokeStyle = '#eef2f5'; g.lineWidth = 5;
+  for(let j=0;j<8;j++){ const off = (j%2) * 32; for(let i=-1;i<5;i++){ const x0 = i*64 + off; g.beginPath(); g.moveTo(x0, j*32+3); g.quadraticCurveTo(x0+32, j*32+17, x0+64, j*32+3); g.stroke(); } }
+}), 1.4, 3.0, 0xffffff, {roughness:.12, metalness:.45, envMap:envTex, envMapIntensity:1.0}];
+// 송도 더샵 센트럴파크 2차 오피스텔동: glass behind a champagne-beige frame of piers and floor bands
+FSTYLE.beigeFrame = [canvasTex(256, 256, (g) => {
+  g.fillStyle = '#cdbb98'; g.fillRect(0, 0, 256, 256);
+  for(let i=0;i<8;i++) for(let j=0;j<8;j++){ const s = .85 + Math.random()*.3; g.fillStyle = `rgb(${70*s|0},${110*s|0},${150*s|0})`; g.fillRect(i*32+6, j*32+5, 20, 25); }
+}), 1.5, 3.0, 0xffffff, {roughness:.3, metalness:.25, envMap:envTex, envMapIntensity:.6}];
 const FACADE = {
+  // 송도 더샵 센트럴파크 1차·2차, facing Central Park: scale-glass trio; 2차 twin glass towers flare and turn as they rise;
+  // glass shopping podiums with roof gardens
+  314997447: {s:'scaleGlass', base:[12, 'blueglass']}, 314997449: {s:'scaleGlass', base:[12, 'blueglass']}, 314997451: {s:'scaleGlass', base:[12, 'blueglass']},
+  314950390: {s:'curtain', warp:{flare:.14, twist:.16}}, 314950389: {s:'curtain', warp:{flare:.12, twist:-.14}},
+  314950392: {s:'beigeFrame', base:[12, 'blueglass']},
+  313031065: {s:'blueglass', garden:true}, 314950391: {s:'blueglass', garden:true}, 314950393: {s:'blueglass', garden:true},
+  314997454: {s:'blueglass', garden:true}, 314997459: {s:'blueglass', garden:true}, 314997457: {s:'blueglass', garden:true},
   1532647883: {s:'blueBand', base:[10, 'granite']}, 1532647884: {s:'blueBand', base:[10, 'granite']},
   1532647885: {s:'blueBand', base:[10, 'granite']}, 1532647886: {s:'blueBand', base:[10, 'granite']},
   1532655533: {s:'blueFin', base:[12, 'granite']}, 1532655534: {s:'blueFin', base:[12, 'granite']}, 1532655535: {s:'blueFin', base:[12, 'granite']},
@@ -798,7 +818,7 @@ const FACADE = {
   320229389: {s:'costco'},
 };
 const fsMat = k => MAT['fs_' + k] || (MAT['fs_' + k] = (() => { const [t, w, fh, col, o] = FSTYLE[k]; return wallMat(t, litOffice, col, w, fh, o); })());
-const gableRoofs = [];
+const gableRoofs = [], gardenRoofs = [];
 D.buildings.forEach((b, bi) => {
   const bb = bbox(b.p);
   bIndexList.push({p:b.p, ho:b.ho, b:bb});
@@ -818,12 +838,21 @@ D.buildings.forEach((b, bi) => {
     if(fc.h) b.h = fc.h;
     key = 'fs_' + fc.s; fsMat(fc.s); bBuckets[key] ||= new Bucket();
     if(fc.gable) gableRoofs.push([b.p, b.h, fc.gable]);
+    if(fc.garden) gardenRoofs.push([b.p, b.h]);
   }
   // one extruded slab from y0 to y1 (sides into bucket k; top cap into the roof bucket when cap)
-  const slab = (y0, y1, k, cap) => {
+  // warp (landmark towers): plan scales by 1+flare and turns by twist radians from y0 to y1, about the footprint centre
+  const slab = (y0, y1, k, cap, warp) => {
     let geo;
-    try { geo = new THREE.ExtrudeGeometry(shapeOf(b.p, b.ho), {depth: Math.max(1, y1 - y0), bevelEnabled:false}); } catch(e){ return false; }
-    const xf = (x,y,z,nx,ny,nz,P,N) => { P.push(x, z + y0, -y); N.push(nx, nz, -ny); };
+    const H = Math.max(1, y1 - y0);
+    try { geo = new THREE.ExtrudeGeometry(shapeOf(b.p, b.ho), {depth: H, bevelEnabled:false, steps: warp ? 16 : 1}); } catch(e){ return false; }
+    const wc = warp && [(bb[0]+bb[2])/2, (bb[1]+bb[3])/2];
+    const xf = warp ? (x,y,z,nx,ny,nz,P,N) => {
+      const t = z / H, s = 1 + warp.flare*t, a = warp.twist*t, c = Math.cos(a), si = Math.sin(a);
+      const dx = (x - wc[0])*s, dz = (-y - wc[1])*s;
+      P.push(wc[0] + dx*c - dz*si, z + y0, wc[1] + dx*si + dz*c);
+      N.push(nx*c + ny*si, nz, nx*si - ny*c);
+    } : (x,y,z,nx,ny,nz,P,N) => { P.push(x, z + y0, -y); N.push(nx, nz, -ny); };
     const part = (grp) => {
       const g = new THREE.BufferGeometry();
       for(const a of ['position','normal','uv']){
@@ -841,10 +870,10 @@ D.buildings.forEach((b, bi) => {
   if(fc && fc.base && fc.base[0] > mh && fc.base[0] < b.h - 2){
     const bk = 'fs_' + fc.base[1]; fsMat(fc.base[1]); bBuckets[bk] ||= new Bucket();
     if(!slab(mh, fc.base[0], bk, false)) return;
-    slab(fc.base[0], b.h, key, true);
-  } else if(!slab(mh, b.h, key, true)) return;
+    slab(fc.base[0], b.h, key, true, fc.warp);
+  } else if(!slab(mh, b.h, key, true, fc && fc.warp)) return;
   const area = (bb[2]-bb[0])*(bb[3]-bb[1]);
-  if(b.h > 8 && area > 250 && roofUnits.length < 6000){
+  if(b.h > 8 && area > 250 && roofUnits.length < 6000 && !(fc && (fc.warp || fc.garden))){
     const cx = (bb[0]+bb[2])/2, cz = (bb[1]+bb[3])/2, n = 1 + (area > 1500) + (area > 4000);
     for(let t=0, made=0; t<n*4 && made<n; t++){
       const x = cx + rnd(-.3,.3)*(bb[2]-bb[0]), z = cz + rnd(-.3,.3)*(bb[3]-bb[1]);
@@ -871,6 +900,17 @@ D.buildings.forEach((b, bi) => {
     }
   }
   if(gableRoofs.length) scene.add(accMesh(acc, flat(0x5b6168, {roughness:.5, metalness:.4, side:THREE.DoubleSide})));
+}
+// roof gardens on the glass podiums: lawn inset 2 m from the parapet, with a few shrubs
+if(gardenRoofs.length){
+  const lawn = flat(0x7aa75a, {roughness:.95}), geos = [];
+  for(const [p, h] of gardenRoofs){
+    const n = p.length, c = p.reduce((s, q) => [s[0]+q[0]/n, s[1]+q[1]/n], [0, 0]);
+    const inset = p.map(q => { const dx = q[0]-c[0], dz = q[1]-c[1], L = Math.hypot(dx, dz) || 1, k = Math.max(0, (L-2)/L); return [c[0]+dx*k, c[1]+dz*k]; });
+    const sh = new THREE.Shape(inset.map(q => new THREE.Vector2(q[0], -q[1])));
+    const g = new THREE.ShapeGeometry(sh); g.rotateX(-Math.PI/2); g.translate(0, h + .35, 0); geos.push(g);
+  }
+  for(const g of geos) scene.add(new THREE.Mesh(g, lawn));
 }
 const pickMeshes = [];
 for(const [k, b] of Object.entries(bBuckets)){
