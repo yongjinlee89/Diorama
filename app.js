@@ -448,7 +448,9 @@ const railMat = new THREE.MeshStandardMaterial({color:0xf4f4f2, roughness:.4, tr
     P1.castShadow = P2.castShadow = true; scene.add(P1, P2);
   }
 }
-const YELLOW_X = [528,533,534];   // school-zone junctions painted all yellow (roadview)
+// D.jx: what Kakao roadview shows at each junction, {node: [crosswalk colour w|y|m|n, red band o|i|b|n (outer, inner, both sides), posts 0|1]};
+// a junction without an entry had no usable panorama and gets none of these
+const JX = D.jx || {};
 /* junctions: real intersection pavement with rounded curb returns, corner sidewalks, stop lines and turn arrows */
 const arrowTex = canvasTex(64, 128, (g, w, h) => {
   g.clearRect(0,0,w,h); g.fillStyle = '#f4f4f0';
@@ -476,11 +478,7 @@ asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
   // signalised junctions on dual carriageways are several OSM nodes a few metres apart: a crosswalk is skipped
   // if it would land inside another signal node's junction box, or next to one already drawn
   const zebraAt = [];
-  // street details read off Kakao roadview at the junctions round the HQ (2025-08 / 2026-08); junctions not looked at get none.
-  // One real junction can be several nodes (dual carriageways), so a node counts when it lies within 20 m of a verified one.
-  const rvNear = ids => { const P = ids.map(i => nodeXZ[i]).filter(Boolean); return (x, z, d = 20) => P.some(p => Math.hypot(p[0]-x, p[1]-z) < d); };
-  const redBand = rvNear([458,459,460,461,489,490,491,509,510,519,521,522,523,528,529,532,533,534,535,918,919,920,934,947,953,1541]);
-  const posts = rvNear([490,491,510,519,521,528,947,953]), yellowX = rvNear(YELLOW_X);
+  const yellowX = n => JX[n] && JX[n][0] === 'y', posts = n => JX[n] && JX[n][2];
   const postAt = [];
   const sigPts = [...SIGNALS_SET].map(i => nodeXZ[i]).filter(Boolean);
   const inJunctionCore = (x, z, self) => { const me = nodeXZ[self]; return sigPts.some(p => p !== me && Math.hypot(p[0]-x, p[1]-z) < 7); };
@@ -493,6 +491,13 @@ asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
       const walk = !(isMinor(r.k) || r.k.endsWith('_link') || r.br);
       return {e, r, d, w, T, walk, ang: Math.atan2(d[1], d[0])};
     }).sort((a, b) => a.ang - b.ang);
+    // without signals the crosswalk seen on roadview runs over the side road: the arm with no arm opposite it (else the narrowest)
+    const seen = JX[n] ? JX[n][0] : null, signalled = SIGNALS_SET.has(n);
+    let side = null;
+    if(!signalled && seen && seen !== 'n'){
+      const w0 = arms.filter(a => a.walk), lone = w0.filter(a => !arms.some(b => b !== a && a.d[0]*b.d[0] + a.d[1]*b.d[1] < -.86));
+      side = lone.length === 1 ? lone[0] : w0.slice().sort((a, b) => a.w - b.w)[0] || null;
+    }
     // perp pointing CCW (left of the outward direction)
     const left = (a, o) => [nx + a.d[0]*a.T - a.d[1]*o, nz + a.d[1]*a.T + a.d[0]*o];
     const ring = [];
@@ -518,7 +523,7 @@ asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
           quad(cornerWalk, m0, m1, o1, o0, .74);   // above the straight sidewalks (.71) it overlaps
         }
         // slim dark posts just behind the kerb, about 1.8 m apart
-        if(!crosses && posts(nx, nz)){
+        if(!crosses && posts(n)){
           let last = null;
           for(let t=0;t<=60;t++){
             const m = bez(ca, C3, cb, t/60), q = bez(qa, C2, qb, t/60), px = m[0] + (q[0]-m[0])*.12, pz = m[1] + (q[1]-m[1])*.12;
@@ -531,27 +536,30 @@ asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
       const r = A.r;
       const zc = [nx + A.d[0]*(A.T + 2.9), nz + A.d[1]*(A.T + 2.9)];
       const armLen = roadPaths[A.e.i].len;
-      if(A.walk && armLen > 30 && SIGNALS_SET.has(n) && !D.crossings.some(c => Math.abs(c[0]-zc[0]) < 12 && Math.abs(c[1]-zc[1]) < 12)
+      if(A.walk && armLen > 30 && (signalled ? seen !== 'n' : A === side) && !D.crossings.some(c => Math.abs(c[0]-zc[0]) < 12 && Math.abs(c[1]-zc[1]) < 12)
          && !zebraAt.some(q => Math.hypot(q[0]-zc[0], q[1]-zc[1]) < (q[2] === n ? 5 : 14)) && !inJunctionCore(zc[0], zc[1], n)){
         zc[2] = n; zebraAt.push(zc);
         const rv = [A.d[1], -A.d[0]], c0 = A.T + .9, c1 = A.T + 4.9;
         for(let o = -A.w + .4; o < A.w - .5; o += 1.1){
           const P = (off, dd) => [nx + A.d[0]*dd + rv[0]*off, nz + A.d[1]*dd + rv[1]*off];
-          quad(yellowX(nx, nz) ? zebraYAcc : zebraAcc, P(o, c0), P(o + .55, c0), P(o + .55, c1), P(o, c1), .56);
+          quad(yellowX(n) ? zebraYAcc : zebraAcc, P(o, c0), P(o + .55, c0), P(o + .55, c1), P(o, c1), .56);
         }
       }
-      // red band across the road right behind the crosswalk
-      if(A.walk && redBand(nx, nz)){
+      // red band(s) across the road next to the crosswalk
+      const red = JX[n] ? JX[n][1] : 'n';
+      if(A.walk && red !== 'n'){
         let near = null;                                       // distance of this arm's crosswalk from the node
         if(zebraAt.includes(zc)) near = A.T + 2.9;
         else for(const c of D.crossings){ const t = (c[0]-nx)*A.d[0] + (c[1]-nz)*A.d[1], o = Math.abs((c[1]-nz)*A.d[0] - (c[0]-nx)*A.d[1]); if(t > 2 && t < 30 && o < A.w && (near === null || t < near)) near = t; }
         if(near !== null){
           const P = (o, dd) => [nx + A.d[0]*dd + A.d[1]*o, nz + A.d[1]*dd - A.d[0]*o];
-          quad(redAcc, P(-A.w + .3, near + 2.15), P(A.w - .3, near + 2.15), P(A.w - .3, near + 3.15), P(-A.w + .3, near + 3.15), .545);
+          const band = (d0, d1) => quad(redAcc, P(-A.w + .3, d0), P(A.w - .3, d0), P(A.w - .3, d1), P(-A.w + .3, d1), .545);
+          if(red !== 'i') band(near + 2.15, near + 3.15);
+          if(red !== 'o') band(near - 3.15, near - 2.15);
         }
       }
       // stop line + lane arrows on the inbound side of signalised / major arms
-      if(!isMinor(r.k) && !r.br && (SIGNALS_SET.has(n) || MAJOR.has(r.k))){
+      if(!isMinor(r.k) && !r.br && (signalled || A === side || (!seen && MAJOR.has(r.k)))){   // no stop line where roadview shows neither signal nor crosswalk
         const inbound = r.ow ? !A.e.atA : true;
         if(inbound){
           const rv = [A.d[1], -A.d[0]];                       // right of travel towards the node
@@ -641,9 +649,10 @@ const walkPaths = D.walks.map(w => { const pth = mkPath(w.p, 0); if(w.br) pth.ri
 
 /* ================= crosswalks ================= */
 {
-  const stripes = [], yel = YELLOW_X.map(i => D.nodes[i]);
+  const stripes = [], jxAt = Object.keys(JX).map(n => [D.nodes[n][0], D.nodes[n][1], JX[n][0] === 'y']);
   for(const [x, z, ang, w] of D.crossings){
-    const y = yel.some(p => Math.hypot(p[0]-x, p[1]-z) < 32);
+    let y = false, bd = 32;                                   // takes the colour of the junction it belongs to (the nearest)
+    for(const q of jxAt){ const dd = Math.hypot(q[0]-x, q[1]-z); if(dd < bd){ bd = dd; y = q[2]; } }
     const n = Math.max(2, Math.floor(w/1.1));
     const ax = -Math.sin(ang), az = Math.cos(ang);
     for(let k=0;k<n;k++){ const o = -w/2 + (k+.5)*w/n; stripes.push([x + ax*o, z + az*o, ang, y]); }
