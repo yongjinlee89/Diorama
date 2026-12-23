@@ -1929,6 +1929,7 @@ const nearRoad = (() => {
   };
   // landscaped buffer between building and street: lawn strip, low hedge and shrubs along every ground-level facade
   const lawn = newAcc(), hedges = [], shrubs = [];
+  const signedEdge = new Set((D.signs || []).filter(q => q[5] < 5.7).map(q => q[11] + ':' + q[12]));      // fronts whose real ground-floor boards are known get no stock canopy over them
   for(const b of D.buildings){
     if(isHQ(b.id) || isPavilion(b) || isHanok(b) || isLandmark(b) || b.h < 6) continue;
     const bb = bbox(b.p), cx = (bb[0]+bb[2])/2, cz = (bb[1]+bb[3])/2;
@@ -1957,7 +1958,7 @@ const nearRoad = (() => {
       // street level: shop glass + canopy on commercial / office, lobby band on flats
       if(L > 6){
         addWall(store, A, B, .4, resi ? 4 : 5.5, nx, nz, .12, 6);
-        if(!resi && L > 10) addFlat(canopy, A, B, nx, nz, 5.6, 0, 2.2);
+        if(!resi && L > 10 && !signedEdge.has(b.id + ':' + i)) addFlat(canopy, A, B, nx, nz, 5.6, 0, 2.2);
       }
       // apartments: balcony slabs + glass railings on every floor (one see-through layer 0.9 m off the wall),
       // a tall rooftop crown frame, and a recessed ground-floor lobby band
@@ -2012,8 +2013,16 @@ const nearRoad = (() => {
     // museums, halls, schools, churches and public offices carry no shop boards
     const PUBLIC_K = /^(school|university|college|church|temple|public|civic|government|kindergarten|train_station|fire_station)$/, PUBLIC_N = /박물관|역사관|문화관|전시관|미술관|도서관|기념관|공연|트라이볼|아트센터|소방서|안전센터|경찰|행정복지|초등학교|중학교|고등학교|대학|교회|성당|체육관|정$/;
     const flatsB = b => /apartments|residential/.test(b.k || '');      // blocks of flats: boards go in front of the balcony glass, over the arcade
+    const byIdB = new Map(D.buildings.map(b => [b.id, b]));
     const used = new Map();                                  // facade edge -> occupied [t0, t1] intervals (metres)
     const items = [];
+    // boards read off the street photographs: exact place, storey, size and colours
+    for(const [x, z, nx, nz, W, y0, H, name, bg, fg, kind, id, i] of D.signs || []){
+      const b = byIdB.get(id); if(!b || isHQ(id) || PUBLIC_K.test(b.k) || PUBLIC_N.test(b.n || '')) continue;
+      const A = b.p[i], B = b.p[(i+1)%b.p.length], L = Math.hypot(B[0]-A[0], B[1]-A[1]), ex = (B[0]-A[0])/L, ez = (B[1]-A[1])/L, s = (x-A[0])*ex + (z-A[1])*ez, key = id + ':' + i;
+      items.push({name, bg, fg, A, ex, ez, nx, nz, L, s, b, key, kind, W, y0, H});
+      (used.get(key) || used.set(key, []).get(key)).push({y: y0, h: H, s0: s - W/2, s1: s + W/2});
+    }
     for(const [px, pz, name0, cat, lv] of D.pois || []){
       const name = clean(name0); if(!name || /주차장|공구$/.test(name)) continue;
       let best = null;
@@ -2037,12 +2046,12 @@ const nearRoad = (() => {
       items.push({name, bg: brand ? brand[1] : (CATC[cat] || '#37474f'), fg: brand ? brand[2] : '#ffffff', A, ex, ez, nx, nz, L, s: best.t*L, b, lv, big, key: b.id + ':' + best.i});
     }
     // atlas: one cell per sign, packed in rows
-    const CW = 2048, CH = 4096, RH = 64;
+    const CW = 2048, CH = 4096, RH = 48;
     let cx = 0, cy = 0, page = 0;
     const meas = document.createElement('canvas').getContext('2d');
-    meas.font = '700 40px "Noto Sans KR", "Malgun Gothic", sans-serif';
+    meas.font = '700 30px "Noto Sans KR", "Malgun Gothic", sans-serif';
     for(const it of items){
-      const w = Math.min(460, Math.ceil(meas.measureText(it.name).width)) + 40;
+      const w = it.W ? Math.round(clamp(it.W/it.H*RH, 36, 480)) : Math.min(345, Math.ceil(meas.measureText(it.name).width)) + 30;
       if(cx + w > CW){ cx = 0; cy += RH; } if(cy + RH > CH){ cy = 0; page++; }
       it.page = page; it.cell = [cx, cy, w]; cx += w;
     }
@@ -2050,30 +2059,34 @@ const nearRoad = (() => {
     const atlas = canvasTex(CW, CH, (g) => {
       g.clearRect(0, 0, CW, CH); g.font = meas.font; g.textBaseline = 'middle'; g.textAlign = 'center';
       for(const it of items){ if(it.page !== pg) continue; const [x, y, w] = it.cell;
-        g.fillStyle = it.bg; g.fillRect(x + 2, y + 4, w - 4, RH - 8);
-        g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(x + 2, y + RH - 9, w - 4, 5);
-        g.fillStyle = it.fg; g.fillText(it.name, x + w/2, y + RH/2 - 1, w - 22); }
+        g.fillStyle = it.bg;
+        if(it.W){       // as photographed: the lettering fills the board it was measured on
+          g.fillRect(x, y, w, RH); g.fillStyle = it.fg; const tw = g.measureText(it.name).width, k = Math.min(1.25, (w - 8)/tw);
+          g.save(); g.translate(x + w/2, y + RH/2 + 1); g.scale(k, Math.max(k, Math.min(1.25, k*1.6))); g.fillText(it.name, 0, 0); g.restore(); continue; }
+        g.fillRect(x + 2, y + 3, w - 4, RH - 6);
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(x + 2, y + RH - 7, w - 4, 4);
+        g.fillStyle = it.fg; g.fillText(it.name, x + w/2, y + RH/2 - 1, w - 16); }
     });
     atlas.anisotropy = 8;
     const acc = newAcc();
     for(const it of items){
       if(it.page !== pg) continue;
       const [cx0, cy0, cw] = it.cell, sc = it.big ? 2.6 : 1;
-      let H = 1.5*sc, W = cw/RH*1.5*sc;
-      if(W > it.L*.95){ const k = it.L*.95/W; W *= k; H *= k; }
+      let H = it.H || 1.5*sc, W = it.W || cw/RH*1.5*sc;
+      if(!it.W && W > it.L*.95){ const k = it.L*.95/W; W *= k; H *= k; }
       // floor: ground-floor fascia ~4 m, upper floors every 4 m; big stores near the roofline
-      let y0 = it.big ? Math.max(4, Math.min(it.b.h - H - 1, 12)) : it.lv > 0 ? it.lv*4 + 2.6 : Math.min(flatsB(it.b) ? 3.3 : 5.75, it.b.h - H - .3);
+      let y0 = it.W ? it.y0 : it.big ? Math.max(4, Math.min(it.b.h - H - 1, 12)) : it.lv > 0 ? it.lv*4 + 2.6 : Math.min(flatsB(it.b) ? 3.3 : 5.75, it.b.h - H - .3);
       // keep signs on one facade from overlapping: slide sideways, else stack one row up
       const occ = used.get(it.key) || used.set(it.key, []).get(it.key);
-      let s0 = clamp(it.s - W/2, .2, it.L - W - .2);
-      for(let tries = 0; tries < 12; tries++){
-        const hit = occ.find(o => Math.abs(o.y - y0) < .1 && s0 < o.s1 + .4 && s0 + W > o.s0 - .4);
+      let s0 = it.W ? it.s - W/2 : clamp(it.s - W/2, .2, it.L - W - .2);
+      for(let tries = 0; !it.W && tries < 14; tries++){
+        const hit = occ.find(o => y0 < o.y + o.h + .1 && y0 + H > o.y - .1 && s0 < o.s1 + .4 && s0 + W > o.s0 - .4);
         if(!hit) break;
         if(hit.s1 + .4 + W < it.L - .2) s0 = hit.s1 + .4; else { y0 += H + .5; s0 = clamp(it.s - W/2, .2, it.L - W - .2); }
       }
-      if(y0 + H > it.b.h + .2){ it.skip = true; continue; }
-      occ.push({y: y0, s0, s1: s0 + W});
-      const off = flatsB(it.b) ? 1.04 : .32, ax = it.A[0] + it.ex*s0 + it.nx*off, az = it.A[1] + it.ez*s0 + it.nz*off, bx = ax + it.ex*W, bz = az + it.ez*W;
+      if(!it.W && y0 + H > it.b.h + .2){ it.skip = true; continue; }
+      if(!it.W) occ.push({y: y0, h: H, s0, s1: s0 + W});
+      const off = flatsB(it.b) && y0 + H > 3.2 ? 1.04 : it.kind && it.kind !== 'box' ? .2 : .32, ax = it.A[0] + it.ex*s0 + it.nx*off, az = it.A[1] + it.ez*s0 + it.nz*off, bx = ax + it.ex*W, bz = az + it.ez*W;
       // text must read left-to-right from outside: run the quad so its u axis points to the viewer's right
       const flip = (it.ex*it.nz - it.ez*it.nx) < 0;
       const [Lx, Lz, Rx, Rz] = flip ? [bx, bz, ax, az] : [ax, az, bx, bz];
@@ -2090,7 +2103,7 @@ const nearRoad = (() => {
       acc.idx.push(d0, d0+2, d0+1, d0, d0+3, d0+2);
     }
     const mat = new THREE.MeshStandardMaterial({map: atlas, roughness: .45, emissive: 0xffffff, emissiveMap: atlas, emissiveIntensity: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1});
-    emissives.push(mat);
+    emissives.push(mat); mat.userData.day = .28;      // boards keep their colour in the shade
     accMesh(acc, mat);
     }
     window.__shopSigns = items.filter(i => !i.skip).length;
@@ -3567,7 +3580,7 @@ function applyTime(h){
   } else { sunDir.set(-.4, 1, -.3).normalize(); sun.intensity = .07; sun.color.set(0x8fa4ff); }
   hemi.intensity = .06 + clamp((el + .15)/.75, 0, 1)*.37;   // moonlit nights: the city's own lights carry the scene
   const night = h < 6 || h > 18.6 ? 1 : (h < 7 ? (7-h) : (h > 17.6 ? h-17.6 : 0));
-  for(const m of emissives) m.emissiveIntensity = night*(m === hqGlass ? .8 : 1.1);
+  for(const m of emissives) m.emissiveIntensity = Math.max(night*(m === hqGlass ? .8 : 1.1), m.userData.day || 0);
   lampMat.emissiveIntensity = night > .3 ? 2.2 : 0;
   headMat.color.set(night > .3 ? 0xfff4d0 : 0xd8d8d0);
   tailMat.color.set(night > .3 ? 0xff2a1a : 0x8a1d1d);
