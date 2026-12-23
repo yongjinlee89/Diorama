@@ -3047,6 +3047,157 @@ function stepBoats(dt){
   }
 }
 
+/* ================= crosswalk bollards ================= */
+{
+  // stone bollards on the kerb at both ends of every crosswalk (three per end, 1.5 m apart)
+  const bol = [];
+  for(const [x, z, ang, w] of D.crossings){
+    const ax = -Math.sin(ang), az = Math.cos(ang), dx = Math.cos(ang), dz = Math.sin(ang);
+    for(const e of [-1, 1]) for(const o of [-1.5, 0, 1.5]){ const bx = x + ax*e*(w/2 + 1.1) + dx*o, bz = z + az*e*(w/2 + 1.1) + dz*o; if(!nearRoad(bx, bz, 0)) bol.push([bx, bz]); }
+  }
+  const bg = new THREE.CylinderGeometry(.11, .14, .85, 8); bg.translate(0, .42, 0);
+  const bm = new THREE.InstancedMesh(bg, flat(0xd6d3cc, {roughness:.7}), Math.max(1, bol.length)); bm.count = bol.length;
+  bol.forEach(([x, z], i) => { tmp.position.set(x, .6, z); tmp.rotation.set(0, 0, 0); tmp.scale.set(1, 1, 1); tmp.updateMatrix(); bm.setMatrixAt(i, tmp.matrix); });
+  bm.castShadow = true; scene.add(bm);
+}
+
+/* ================= night show (after the Gwangalli reference): landmark crown lights, bridge lights, sailing yachts,
+   a drone light show over the Central Park lake with fireworks (20:00-20:30 and 21:00-21:30; staged, not a real schedule) ================= */
+const NIGHT = { glow: canvasTex(64, 64, (g, w, h) => { const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.25, 'rgba(255,255,255,.75)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, w, h); }) };
+{
+  // --- crown + corner LED strips on the towers over 150 m
+  const tall = D.buildings.filter(b => b.h >= 150 && !isHQ(b.id));
+  const pos = [], tv = [];
+  for(const b of tall){
+    const n = b.p.length;
+    for(let i=0;i<n;i++){
+      const A = b.p[i], B = b.p[(i+1)%n];
+      for(const y of [b.h + .3, b.h - 6]){ pos.push(A[0], y, A[1], B[0], y, B[1]); tv.push(y/b.h, y/b.h); }
+      if(Math.hypot(B[0]-A[0], B[1]-A[1]) > 8){ pos.push(A[0], b.h*.55, A[1], A[0], b.h + .3, A[1]); tv.push(.55, 1); }
+    }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(pos.length).fill(1), 3)); g.userData.t = tv;
+  NIGHT.crown = new THREE.LineSegments(g, new THREE.LineBasicMaterial({vertexColors:true, transparent:true, opacity:.95, blending:THREE.AdditiveBlending, depthWrite:false}));
+  NIGHT.crown.visible = false; scene.add(NIGHT.crown);
+  // --- bridge lights: a lamp dot every 6 m on both edges of every road bridge
+  const pts = [];
+  D.roads.forEach((r, i) => { if(!r.br) return; const P = roadPaths[i], hw = roadW(r)/2 + .4;
+    for(let s2 = 2; s2 < P.len - 2; s2 += 6) for(const e of [-1, 1]){ const q2 = at(P, s2, e*hw); pts.push(q2.x, (q2.y || 0) + 1.6, q2.z); } });
+  const bgeo = new THREE.BufferGeometry(); bgeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  bgeo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(pts.length).fill(1), 3));
+  NIGHT.bridge = new THREE.Points(bgeo, new THREE.PointsMaterial({size:3.2, map:NIGHT.glow, vertexColors:true, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false}));
+  NIGHT.bridge.visible = false; scene.add(NIGHT.bridge);
+  // --- yachts on the sea west of the city (sails, mast light at night)
+  const seas = waterList.filter(w => w.t === 'sea'); NIGHT.yachts = [];
+  const hs = new THREE.Shape([[-3.4, -1.1], [1.6, -1.2], [3.8, 0], [1.6, 1.2], [-3.4, 1.1]].map(([x, y]) => new THREE.Vector2(x, y)));
+  const hull = new THREE.ExtrudeGeometry(hs, {depth:1.1, bevelEnabled:false}); hull.rotateX(-Math.PI/2); hull.translate(0, -.1, 0);
+  const sail = new THREE.BufferGeometry();
+  sail.setAttribute('position', new THREE.Float32BufferAttribute([.5, 1.4, 0, .5, 11, 0, 3.6, 1.4, 0, .3, 1.4, 0, .3, 9.5, 0, -2.8, 1.4, 0], 3)); sail.computeVertexNormals();
+  const hm = flat(0xf5f5f2, {roughness:.4}), sm = flat(0xfbfbf8, {side:THREE.DoubleSide, roughness:.8});
+  for(let k=0; k<10 && seas.length; k++){
+    for(let t=0;t<80;t++){
+      const x = rnd(-2400, 1400), z = rnd(-1800, 1800);
+      if(!inWater(x, z) || ![[40,0],[-40,0],[0,40],[0,-40]].every(([a, b]) => inWater(x + a, z + b))) continue;
+      const grp = new THREE.Group(); grp.add(new THREE.Mesh(hull, hm)); grp.add(new THREE.Mesh(sail, sm));
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 11, 4), flat(0xb8bcc0)); mast.position.set(.4, 6.2, 0); grp.add(mast);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(.35, 6, 4), new THREE.MeshBasicMaterial({color:0xfff2c0})); lamp.position.set(.4, 11.8, 0); grp.add(lamp);
+      grp.position.set(x, .3, z); grp.traverse(o => o.castShadow = true); scene.add(grp);
+      NIGHT.yachts.push({g:grp, lamp, a:Math.random()*6.28, v:rnd(1.5, 3), ph:Math.random()*6}); break;
+    }
+  }
+  // --- drone show: 2000 drones over the Central Park lake, morphing through shapes
+  const lake = (CANALS.length ? CANALS : waterList.filter(w => w.t === 'water')).map(w => ({w, a:(w.b[2]-w.b[0])*(w.b[3]-w.b[1])})).sort((a,b)=>b.a-a.a)[0];
+  const C0 = lake ? [(lake.w.b[0]+lake.w.b[2])/2, (lake.w.b[1]+lake.w.b[3])/2] : [400, -150];
+  const N = 2000, H0 = 290, SC = 1.9;
+  const textPts = (txt) => { const c = document.createElement('canvas'); c.width = 400; c.height = 110; const g2 = c.getContext('2d');
+    g2.fillStyle = '#fff'; g2.font = '900 92px "Noto Sans KR", sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText(txt, 200, 58);
+    const d2 = g2.getImageData(0, 0, 400, 110).data, P = []; for(let y=0;y<110;y+=2) for(let x=0;x<400;x+=2) if(d2[(y*400 + x)*4] > 128) P.push([(x-200)*.55, (55-y)*.55]); return P; };
+  const shapes = [
+    // planet with a ring
+    i => { if(i < N*.72){ const u = Math.acos(1 - 2*(i + .5)/(N*.72)), v = i*2.39996; return [Math.sin(u)*Math.cos(v)*42, Math.cos(u)*42, Math.sin(u)*Math.sin(v)*42, (Math.cos(u) > .3 ? [.3, .9, .45] : [.2, .45, 1])]; }
+           const a = (i - N*.72)/(N*.28)*6.283; return [Math.cos(a)*70, Math.sin(a)*12, Math.sin(a)*70*.35, [1, .78, .3]]; },
+    // wave sheet
+    i => { const gx = i % 50, gz = Math.floor(i/50), x = (gx - 25)*3, z = (gz - 20)*2.2; const y = Math.sin(x*.06 + z*.03)*18 + Math.cos(z*.09)*8; return [x, y, z*.5, [.25 + gx/70, .6, 1 - gz/60]]; },
+    // heart
+    i => { const t = i/N*6.283, x = 16*Math.pow(Math.sin(t), 3), y = 13*Math.cos(t) - 5*Math.cos(2*t) - 2*Math.cos(3*t) - Math.cos(4*t); const k = 1 - (i % 4)*.12; return [x*3.6*k, y*3.6*k, (i % 7 - 3)*1.2, [1, .25, .45]]; },
+    // 송도 in letters
+    (() => { const P = textPts('송도'); return i => { const p = P[i % P.length]; return [p[0], p[1], (i % 3 - 1)*1.5, [1, 1, 1]]; }; })(),
+    // ship's wheel / sun burst
+    i => { const r = (i % 5 === 0) ? 18 : 55, a = i/N*6.283*(i % 5 === 0 ? 1 : 12); const rr = i % 9 === 0 ? (i/N)*55 : r; return [Math.cos(a)*rr, Math.sin(a)*rr, 0, [1, .6 + (i % 3)*.12, .2]]; },
+  ];
+  const sp = new Float32Array(N*3), sc = new Float32Array(N*3);
+  const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); dg.setAttribute('color', new THREE.BufferAttribute(sc, 3));
+  NIGHT.drones = new THREE.Points(dg, new THREE.PointsMaterial({size:6, map:NIGHT.glow, vertexColors:true, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false}));
+  NIGHT.drones.frustumCulled = false; NIGHT.drones.visible = false; scene.add(NIGHT.drones);
+  NIGHT.dr = {N, H0, SC, C0, shapes, ground: Array.from({length:N}, (_, i) => [C0[0] + (i % 50 - 25)*2.5, 2, C0[1] + (Math.floor(i/50) - 20)*2.5])};
+  // --- fireworks: pooled bursts of 260 sparks with gravity and fade
+  NIGHT.fw = [];
+  for(let k=0;k<6;k++){
+    const M = 260, g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.BufferAttribute(new Float32Array(M*3), 3)); g2.setAttribute('color', new THREE.BufferAttribute(new Float32Array(M*3), 3));
+    const pts2 = new THREE.Points(g2, new THREE.PointsMaterial({size:5, map:NIGHT.glow, vertexColors:true, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false}));
+    pts2.frustumCulled = false; pts2.visible = false; scene.add(pts2);
+    NIGHT.fw.push({pts:pts2, M, t:-1, v:new Float32Array(M*3), o:[0, 0, 0], col:[1, 1, 1]});
+  }
+  NIGHT.lbl = addLabelLater('드론 라이트쇼', C0[0], H0 + 140, C0[1]);
+}
+let showClock = 0, fwNext = 0;
+function updateNight(h, realDt){
+  const night = h < 5.5 || h > 19 ? 1 : 0;
+  const T = performance.now()/1000;
+  // crown + bridge colour cycle
+  NIGHT.crown.visible = NIGHT.bridge.visible = !!night;
+  if(night){
+    const cc = NIGHT.crown.geometry.attributes.color, tv = NIGHT.crown.geometry.userData.t;
+    for(let i=0;i<cc.count;i++){ c1.setHSL(((T*.04 + tv[i]*.25) % 1), .85, .6); cc.setXYZ(i, c1.r, c1.g, c1.b); } cc.needsUpdate = true;
+    const bc = NIGHT.bridge.geometry.attributes.color, bp = NIGHT.bridge.geometry.attributes.position;
+    for(let i=0;i<bc.count;i++){ c1.setHSL((.55 + Math.sin(T*.5 + bp.getX(i)*.01)*.1 + 1) % 1, .8, .55); bc.setXYZ(i, c1.r, c1.g, c1.b); } bc.needsUpdate = true;
+  }
+  for(const y of NIGHT.yachts){
+    const nx = y.g.position.x + Math.cos(y.a)*y.v*realDt, nz = y.g.position.z + Math.sin(y.a)*y.v*realDt;
+    if(inWater(nx + Math.cos(y.a)*30, nz + Math.sin(y.a)*30)){ y.g.position.x = nx; y.g.position.z = nz; } else y.a += rnd(1.5, 3);
+    y.g.rotation.set(Math.sin(T*.9 + y.ph)*.04, -y.a, Math.sin(T*.7 + y.ph)*.03); y.lamp.visible = !!night;
+  }
+  // drone show window: 20:00-20:30, 21:00-21:30
+  const on = (h >= 20 && h < 20.5) || (h >= 21 && h < 21.5);
+  NIGHT.drones.visible = on; if(NIGHT.lbl.el && NIGHT.lbl.el.style) NIGHT.lbl.el.style.display = on ? '' : 'none';
+  if(!on){ showClock = 0; for(const f of NIGHT.fw){ f.t = -1; f.pts.visible = false; } return; }
+  showClock += realDt;
+  const {N, H0, SC, C0, shapes, ground} = NIGHT.dr, P = NIGHT.drones.geometry.attributes.position, Cc = NIGHT.drones.geometry.attributes.color;
+  const rise = clamp(showClock/8, 0, 1), seg = 14, k = Math.floor(showClock/seg), f = clamp((showClock - k*seg)/4, 0, 1), ease = f*f*(3 - 2*f);
+  const sA = shapes[(k + shapes.length - 1) % shapes.length], sB = shapes[k % shapes.length], spin = T*.15;
+  for(let i=0;i<N;i++){
+    const a = sA(i), b = sB(i), x = a[0] + (b[0]-a[0])*ease, y = a[1] + (b[1]-a[1])*ease, z = a[2] + (b[2]-a[2])*ease;
+    const rx = x*Math.cos(spin*(k % 2)) - z*Math.sin(spin*(k % 2)), rz = x*Math.sin(spin*(k % 2)) + z*Math.cos(spin*(k % 2));
+    const gx = ground[i];
+    P.setXYZ(i, gx[0] + (C0[0] + rx*SC - gx[0])*rise, gx[1] + (H0 + y*SC - gx[1])*rise, gx[2] + (C0[1] + rz*SC - gx[2])*rise);
+    const ca = a[3], cb = b[3], tw = .85 + .15*Math.sin(T*6 + i);
+    Cc.setXYZ(i, (ca[0] + (cb[0]-ca[0])*ease)*tw, (ca[1] + (cb[1]-ca[1])*ease)*tw, (ca[2] + (cb[2]-ca[2])*ease)*tw);
+  }
+  P.needsUpdate = Cc.needsUpdate = true;
+  // fireworks around the drones
+  fwNext -= realDt;
+  if(fwNext <= 0 && showClock > 6){
+    fwNext = rnd(.8, 2.4);
+    const f2 = NIGHT.fw.find(q => q.t < 0) || NIGHT.fw[0];
+    f2.t = 0; f2.o = [C0[0] + rnd(-220, 220), H0 + rnd(-90, 60), C0[1] + rnd(-220, 220)]; c1.setHSL(Math.random(), 1, .6); f2.col = [c1.r, c1.g, c1.b];
+    for(let j=0;j<f2.M;j++){ const u = Math.acos(rnd(-1, 1)), v = Math.random()*6.283, sp2 = rnd(38, 52); f2.v[j*3] = Math.sin(u)*Math.cos(v)*sp2; f2.v[j*3+1] = Math.cos(u)*sp2; f2.v[j*3+2] = Math.sin(u)*Math.sin(v)*sp2; }
+  }
+  for(const f2 of NIGHT.fw){
+    if(f2.t < 0) continue;
+    f2.t += realDt; const t = f2.t, fade = Math.max(0, 1 - t/2.6);
+    if(fade <= 0){ f2.t = -1; f2.pts.visible = false; continue; }
+    f2.pts.visible = true;
+    const pp = f2.pts.geometry.attributes.position, pc = f2.pts.geometry.attributes.color;
+    for(let j=0;j<f2.M;j++){
+      const drag = (1 - Math.exp(-t*1.6))/1.6;
+      pp.setXYZ(j, f2.o[0] + f2.v[j*3]*drag, f2.o[1] + f2.v[j*3+1]*drag - 4.9*t*t*.6, f2.o[2] + f2.v[j*3+2]*drag);
+      const sp3 = fade*(.7 + .3*Math.sin(t*30 + j)); pc.setXYZ(j, f2.col[0]*sp3, f2.col[1]*sp3, f2.col[2]*sp3);
+    }
+    pp.needsUpdate = pc.needsUpdate = true;
+  }
+}
+
 /* ================= time of day ================= */
 const TRAFFIC = [.16,.1,.07,.06,.08,.18,.42,.82,1,.74,.6,.62,.7,.64,.6,.64,.76,.92,1,.8,.6,.47,.36,.24];
 const FOOT    = [.05,.03,.02,.02,.03,.08,.25,.7,.9,.5,.42,.62,1,.72,.5,.5,.6,.86,.95,.8,.58,.38,.2,.1];
@@ -3073,8 +3224,8 @@ function applyTime(h){
   if(el > -.05){
     sunDir.set(Math.cos(t), Math.max(el, .06)*1.05 + .08, .38 + el*.18).normalize();
     sun.intensity = .25 + Math.max(el, 0)*1.15; sun.color.setHSL(.09, .9, .6 + Math.max(el,0)*.35);
-  } else { sunDir.set(-.4, 1, -.3).normalize(); sun.intensity = .18; sun.color.set(0x9fb4ff); }
-  hemi.intensity = .18 + clamp(el + .15, 0, 1)*.7;
+  } else { sunDir.set(-.4, 1, -.3).normalize(); sun.intensity = .07; sun.color.set(0x8fa4ff); }
+  hemi.intensity = .06 + clamp(el + .15, 0, 1)*.82;   // moonlit nights: the city's own lights carry the scene
   const night = h < 6 || h > 18.6 ? 1 : (h < 7 ? (7-h) : (h > 17.6 ? h-17.6 : 0));
   for(const m of emissives) m.emissiveIntensity = night*(m === hqGlass ? .8 : 1.1);
   lampMat.emissiveIntensity = night > .3 ? 2.2 : 0;
@@ -3248,7 +3399,7 @@ function frame(){
     for(let j=0;j<4 && cars.length < tc;j++) spawnCar(false);
     for(let j=0;j<6 && peds.length < tp;j++) spawnPed();
   }
-  drawCars(); drawPeds(simT); updateLamps(simT); applyTime(state.hour);
+  drawCars(); drawPeds(simT); updateLamps(simT); applyTime(state.hour); updateNight(state.hour, real);
   { const tw = performance.now()/1000; waveA.offset.set(tw*.011, tw*.007); waveB.offset.set(-tw*.006, tw*.009); }
 
   if(follow){
