@@ -3129,17 +3129,18 @@ for(const e of EVENTS){
     for(let i=0;i<3;i++) e.crowd[i].stage = true;
   } else {
     const tentMat = [0xf5f5f5, 0xe6eef6, 0xf3e6d6].map(c => flat(c, {side:THREE.DoubleSide})), tableMat = flat(0x8b6b4a);
-    const ring = (rr, n) => { for(let i=0;i<n;i++){ const a = i/n*Math.PI*2, x = e.x + Math.cos(a)*rr, z = e.z + Math.sin(a)*rr*.55, yaw = -a;
+    const ring = (rr, n) => { for(let i=0;i<n;i++){ const a = i/n*Math.PI*2, x = e.x + Math.cos(a)*rr, z = e.z + Math.sin(a)*rr*.55, g = (rr > 13 ? -1 : 1)/Math.hypot(Math.cos(a)*.55, Math.sin(a)), ox = Math.cos(a)*.55*g, oz = Math.sin(a)*g, yaw = -Math.atan2(oz, ox);   // (ox, oz): the side the stall sells to, the lane between the rings
       const tent = new THREE.Mesh(new THREE.ConeGeometry(2.1, 1.1, 4, 1, true), tentMat[i % 3]); tent.position.set(x, gy + 3.1, z); tent.rotation.y = yaw + Math.PI/4; grp.add(tent);
       for(const [a2, b2] of [[-1.4, -1.4], [-1.4, 1.4], [1.4, -1.4], [1.4, 1.4]]){ const pole = new THREE.Mesh(new THREE.CylinderGeometry(.04, .04, 2.6, 4), flat(0xb0b4b8)); pole.position.set(x + a2*Math.cos(yaw) - b2*Math.sin(yaw), gy + 1.3 + .3, z + a2*Math.sin(yaw) + b2*Math.cos(yaw)); grp.add(pole); }
-      const table = new THREE.Mesh(new THREE.BoxGeometry(2.2, .8, .9), tableMat); table.position.set(x, gy + .7, z); table.rotation.y = yaw; grp.add(table);
-      const goods = new THREE.Mesh(new THREE.BoxGeometry(1.8, .25, .6), flat([0xd9534f, 0x5bc0de, 0xf0ad4e, 0x5cb85c][i % 4])); goods.position.set(x, gy + 1.22, z); goods.rotation.y = yaw; grp.add(goods);
-      e.crowd.push({x: x - Math.cos(a)*1.0, z: z - Math.sin(a)*.55, yaw: -(a + Math.PI), ph: i, v: 0, rr: rr - 1, static: true});
+      const table = new THREE.Mesh(new THREE.BoxGeometry(.9, .8, 2.2), tableMat); table.position.set(x, gy + .7, z); table.rotation.y = yaw; grp.add(table);
+      const goods = new THREE.Mesh(new THREE.BoxGeometry(.6, .25, 1.8), flat([0xd9534f, 0x5bc0de, 0xf0ad4e, 0x5cb85c][i % 4])); goods.position.set(x, gy + 1.22, z); goods.rotation.y = yaw; grp.add(goods);
+      e.crowd.push({x: x - ox*.85, z: z - oz*.85, yaw, ph: i, v: 0, static: true});                                   // the seller behind the table
+      for(const w of [-.6, .5]) if(Math.random() < .7) e.crowd.push({x: x + ox*.95 - oz*w, z: z + oz*.95 + ox*w, yaw: yaw + Math.PI + rnd(-.3, .3), ph: i, v: 0, static: true});   // customers in front of it
     } };
     ring(17, 14); ring(9, 8);
-    for(let i=0;i<110;i++) e.crowd.push({rr: rnd(11, 15) * (Math.random() < .3 ? .55 : 1), v: rnd(.6, 1.2)*(Math.random() < .5 ? 1 : -1), ph: Math.random()*6.28});
+    for(let i=0;i<60;i++){ const o = i % 2; e.crowd.push({rr: o ? rnd(13.2, 14) : rnd(12, 12.8), v: rnd(.8, 1)*(o ? 1 : -1), ph: (i + rnd(-.3, .3))/60*6.283}); }   // strolling the lane, keeping to one side each way
   }
-  scene.add(grp); e.stuff = grp;
+  grp.position.y = -.12; scene.add(grp); e.stuff = grp;     // props rest on the lawn
   e.lbl = addLabelLater(e.name, e.x, gy + 12, e.z);
 }
 const hotspots = [[0, 0], ...(D.entrances || []).map(e => [e[0], e[1]])];
@@ -3208,10 +3209,10 @@ function drawPeds(t){
       if(k >= MAXPED) break;
       let x = a.x, z = a.z, yaw = a.yaw, sw = 0, bob = 0, arm = 0;
       if(e.k === 'concert'){ bob = Math.max(0, Math.sin(t*4.2 + a.ph))*.07; arm = a.cheer ? 2.6 + Math.sin(t*6 + a.ph)*.3 : Math.sin(t*8 + a.ph)*.35; }
-      else if(!a.static){ const u = t*.08*a.v + a.ph; x = e.x + Math.cos(u)*a.rr; z = e.z + Math.sin(u)*a.rr*.55; yaw = -(u + Math.PI/2)*Math.sign(a.v || 1); sw = Math.sin(t*Math.abs(a.v)*4.5 + a.ph)*.45; }
-      const gy = (MOUNDS.length ? groundH(x, z) : 0) + (a.stage ? 1.1 : 0);
+      else if(!a.static){ const u = t*.08*a.v + a.ph; x = e.x + Math.cos(u)*a.rr; z = e.z + Math.sin(u)*a.rr*.55; { const g = Math.sign(a.v || 1); yaw = -Math.atan2(Math.cos(u)*.55*g, -Math.sin(u)*g); } sw = Math.sin(t*Math.abs(a.v)*4.5 + a.ph)*.45; }
+      const gy = (MOUNDS.length ? groundH(x, z) : 0) + (a.stage ? .99 : 0);
       q.setFromAxisAngle(up, yaw);
-      m4.compose(v3.set(x, gy + .72 + bob, z), q, one);
+      m4.compose(v3.set(x, gy + .19 + bob, z), q, one);      // feet on the park lawn (.18)
       if(FOLK.put(a, m4, e.k !== 'concert' && !a.static ? t*Math.abs(a.v)*4.5 + a.ph : null, e.k === 'concert' ? arm : null)) continue;
       farColors(k, FOLK.look(a));
       pedBody.setMatrixAt(k, m4); pedHead.setMatrixAt(k, m4); pedHair.setMatrixAt(k, m4);
@@ -3579,6 +3580,7 @@ function updateShadow(){
   const ext = clamp(dist*.9, 160, 3200);
   const sc = sun.shadow.camera;
   if(Math.abs(sc.right - ext) > ext*.1){ sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = ext*4 + 3000; sc.updateProjectionMatrix(); }
+  sun.shadow.normalBias = clamp(ext/1000, .15, .5);        // small close up, or shadows come away from people's feet
   sun.target.position.copy(tgt);
   sun.position.copy(tgt).addScaledVector(sunDir, ext*1.5 + 800);
 }
