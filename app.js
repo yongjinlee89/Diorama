@@ -272,6 +272,12 @@ function ribbon(acc, path, o1, o2, y, uScale, opts={}){
 }
 const newAcc = () => ({pos:[], nor:[], uv:[], idx:[]});
 function accMesh(acc, mat, cast=false){
+  // a triangle whose normals point up must also be wound to face up: DoubleSide lights a flipped one from below (dark brown)
+  const P = acc.pos, I = acc.idx;
+  for(let k=0;k<I.length;k+=3){
+    const a = I[k]*3, b = I[k+1]*3, c = I[k+2]*3;
+    if(acc.nor[a+1] > .9 && (P[b+2]-P[a+2])*(P[c]-P[a]) - (P[b]-P[a])*(P[c+2]-P[a+2]) < 0){ const t = I[k+1]; I[k+1] = I[k+2]; I[k+2] = t; }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(acc.pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(acc.nor, 3));
@@ -442,6 +448,7 @@ const railMat = new THREE.MeshStandardMaterial({color:0xf4f4f2, roughness:.4, tr
     P1.castShadow = P2.castShadow = true; scene.add(P1, P2);
   }
 }
+const YELLOW_X = [528,533,534];   // school-zone junctions painted all yellow (roadview)
 /* junctions: real intersection pavement with rounded curb returns, corner sidewalks, stop lines and turn arrows */
 const arrowTex = canvasTex(64, 128, (g, w, h) => {
   g.clearRect(0,0,w,h); g.fillStyle = '#f4f4f0';
@@ -458,7 +465,7 @@ const asphaltTex = canvasTex(256, 256, (g, w, h) => {
 });
 asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
 {
-  const pave = newAcc(), cornerWalk = newAcc(), cornerCurb = newAcc(), stopAcc = newAcc(), zebraAcc = newAcc();
+  const pave = newAcc(), cornerWalk = newAcc(), cornerCurb = newAcc(), stopAcc = newAcc(), zebraAcc = newAcc(), zebraYAcc = newAcc(), redAcc = newAcc();
   const arrows = [], arrowsL = [];
   const quad = (acc, A, B, C, D2, y) => {
     // keep every ground quad wound counter-clockwise seen from above, so its lit side faces up (back faces render dark brown)
@@ -469,6 +476,12 @@ asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
   // signalised junctions on dual carriageways are several OSM nodes a few metres apart: a crosswalk is skipped
   // if it would land inside another signal node's junction box, or next to one already drawn
   const zebraAt = [];
+  // street details read off Kakao roadview at the junctions round the HQ (2025-08 / 2026-08); junctions not looked at get none.
+  // One real junction can be several nodes (dual carriageways), so a node counts when it lies within 20 m of a verified one.
+  const rvNear = ids => { const P = ids.map(i => nodeXZ[i]).filter(Boolean); return (x, z, d = 20) => P.some(p => Math.hypot(p[0]-x, p[1]-z) < d); };
+  const redBand = rvNear([458,459,460,461,489,490,491,509,510,519,521,522,523,528,529,532,533,534,535,918,919,920,934,947,953,1541]);
+  const posts = rvNear([490,491,510,519,521,528,947,953]), yellowX = rvNear(YELLOW_X);
+  const postAt = [];
   const sigPts = [...SIGNALS_SET].map(i => nodeXZ[i]).filter(Boolean);
   const inJunctionCore = (x, z, self) => { const me = nodeXZ[self]; return sigPts.some(p => p !== me && Math.hypot(p[0]-x, p[1]-z) < 7); };
   for(const [n, list] of deg){
@@ -501,8 +514,17 @@ asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
         const crosses = [.25, .5, .75].some(t => { const m = bez(ca, C3, cb, t), q = bez(qa, C2, qb, t); return onCarriage((m[0]+q[0])/2, (m[1]+q[1])/2, -.3) || onCarriage(m[0], m[1], -1); });
         if(!crosses) for(let t=0;t<8;t++){
           const i0 = bez(pa, C, pb, t/8), i1 = bez(pa, C, pb, (t+1)/8), m0 = bez(ca, C3, cb, t/8), m1 = bez(ca, C3, cb, (t+1)/8), o0 = bez(qa, C2, qb, t/8), o1 = bez(qa, C2, qb, (t+1)/8);
-          quad(cornerCurb, i0, i1, m1, m0, .72);
-          quad(cornerWalk, m0, m1, o1, o0, .71);
+          quad(cornerCurb, i0, i1, m1, m0, .75);
+          quad(cornerWalk, m0, m1, o1, o0, .74);   // above the straight sidewalks (.71) it overlaps
+        }
+        // slim dark posts just behind the kerb, about 1.8 m apart
+        if(!crosses && posts(nx, nz)){
+          let last = null;
+          for(let t=0;t<=60;t++){
+            const m = bez(ca, C3, cb, t/60), q = bez(qa, C2, qb, t/60), px = m[0] + (q[0]-m[0])*.12, pz = m[1] + (q[1]-m[1])*.12;
+            if(last && Math.hypot(px-last[0], pz-last[1]) < 1.8) continue;
+            last = [px, pz]; if(!onCarriage(px, pz, 0)) postAt.push(last);
+          }
         }
       }
       // zebra crosswalk across every walked arm of a signalised junction (between the junction box and the stop line)
@@ -510,12 +532,22 @@ asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
       const zc = [nx + A.d[0]*(A.T + 2.9), nz + A.d[1]*(A.T + 2.9)];
       const armLen = roadPaths[A.e.i].len;
       if(A.walk && armLen > 30 && SIGNALS_SET.has(n) && !D.crossings.some(c => Math.abs(c[0]-zc[0]) < 12 && Math.abs(c[1]-zc[1]) < 12)
-         && !zebraAt.some(q => Math.hypot(q[0]-zc[0], q[1]-zc[1]) < 14) && !inJunctionCore(zc[0], zc[1], n)){
-        zebraAt.push(zc);
+         && !zebraAt.some(q => Math.hypot(q[0]-zc[0], q[1]-zc[1]) < (q[2] === n ? 5 : 14)) && !inJunctionCore(zc[0], zc[1], n)){
+        zc[2] = n; zebraAt.push(zc);
         const rv = [A.d[1], -A.d[0]], c0 = A.T + .9, c1 = A.T + 4.9;
         for(let o = -A.w + .4; o < A.w - .5; o += 1.1){
           const P = (off, dd) => [nx + A.d[0]*dd + rv[0]*off, nz + A.d[1]*dd + rv[1]*off];
-          quad(zebraAcc, P(o, c0), P(o + .55, c0), P(o + .55, c1), P(o, c1), .56);
+          quad(yellowX(nx, nz) ? zebraYAcc : zebraAcc, P(o, c0), P(o + .55, c0), P(o + .55, c1), P(o, c1), .56);
+        }
+      }
+      // red band across the road right behind the crosswalk
+      if(A.walk && redBand(nx, nz)){
+        let near = null;                                       // distance of this arm's crosswalk from the node
+        if(zebraAt.includes(zc)) near = A.T + 2.9;
+        else for(const c of D.crossings){ const t = (c[0]-nx)*A.d[0] + (c[1]-nz)*A.d[1], o = Math.abs((c[1]-nz)*A.d[0] - (c[0]-nx)*A.d[1]); if(t > 2 && t < 30 && o < A.w && (near === null || t < near)) near = t; }
+        if(near !== null){
+          const P = (o, dd) => [nx + A.d[0]*dd + A.d[1]*o, nz + A.d[1]*dd - A.d[0]*o];
+          quad(redAcc, P(-A.w + .3, near + 2.15), P(A.w - .3, near + 2.15), P(A.w - .3, near + 3.15), P(-A.w + .3, near + 3.15), .545);
         }
       }
       // stop line + lane arrows on the inbound side of signalised / major arms
@@ -551,6 +583,14 @@ asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
   accMesh(cornerCurb, flat(0xeceae4, {side:THREE.DoubleSide}));
   accMesh(stopAcc, flat(0xf4f4f0, {side:THREE.DoubleSide}));
   accMesh(zebraAcc, flat(0xf4f4f0, {side:THREE.DoubleSide}));
+  accMesh(zebraYAcc, flat(0xf0b71c, {side:THREE.DoubleSide}));
+  accMesh(redAcc, flat(0xb5443c, {side:THREE.DoubleSide, roughness:.95}));
+  if(postAt.length){
+    const g = new THREE.CylinderGeometry(.055, .055, .85, 8); g.translate(0, .425, 0);
+    const im = new THREE.InstancedMesh(g, flat(0x34383c, {roughness:.6}), postAt.length); im.name = 'posts';
+    postAt.forEach(([x, z], i) => { tmp.position.set(x, .7, z); tmp.rotation.set(0, 0, 0); tmp.scale.setScalar(1); tmp.updateMatrix(); im.setMatrixAt(i, tmp.matrix); });
+    im.castShadow = true; scene.add(im);
+  }
   for(const [list, tex] of [[arrows, arrowTex], [arrowsL, arrowLTex]]){
     if(!list.length) continue;
     const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.3, 5).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({map:tex, transparent:true, depthWrite:false}), list.length);
@@ -601,14 +641,16 @@ const walkPaths = D.walks.map(w => { const pth = mkPath(w.p, 0); if(w.br) pth.ri
 
 /* ================= crosswalks ================= */
 {
-  const stripes = [];
+  const stripes = [], yel = YELLOW_X.map(i => D.nodes[i]);
   for(const [x, z, ang, w] of D.crossings){
+    const y = yel.some(p => Math.hypot(p[0]-x, p[1]-z) < 32);
     const n = Math.max(2, Math.floor(w/1.1));
     const ax = -Math.sin(ang), az = Math.cos(ang);
-    for(let k=0;k<n;k++){ const o = -w/2 + (k+.5)*w/n; stripes.push([x + ax*o, z + az*o, ang]); }
+    for(let k=0;k<n;k++){ const o = -w/2 + (k+.5)*w/n; stripes.push([x + ax*o, z + az*o, ang, y]); }
   }
-  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(4, .06, .5), flat(0xf4f4f0), stripes.length);
-  stripes.forEach(([x,z,a], i) => { tmp.position.set(x, .6, z); tmp.rotation.set(0,-a,0); tmp.scale.set(1,1,1); tmp.updateMatrix(); im.setMatrixAt(i, tmp.matrix); });
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(4, .06, .5), flat(0xffffff), stripes.length);
+  const cw = new THREE.Color(0xf4f4f0), cy = new THREE.Color(0xf0b71c);
+  stripes.forEach(([x,z,a,y], i) => { im.setColorAt(i, y ? cy : cw); tmp.position.set(x, .6, z); tmp.rotation.set(0,-a,0); tmp.scale.set(1,1,1); tmp.updateMatrix(); im.setMatrixAt(i, tmp.matrix); });
   im.receiveShadow = true; scene.add(im);
 }
 
@@ -3047,20 +3089,6 @@ function stepBoats(dt){
   }
 }
 
-/* ================= crosswalk bollards ================= */
-{
-  // stone bollards on the kerb at both ends of every crosswalk (three per end, 1.5 m apart)
-  const bol = [];
-  for(const [x, z, ang, w] of D.crossings){
-    const ax = -Math.sin(ang), az = Math.cos(ang), dx = Math.cos(ang), dz = Math.sin(ang);
-    for(const e of [-1, 1]) for(const o of [-1.5, 0, 1.5]){ const bx = x + ax*e*(w/2 + 1.1) + dx*o, bz = z + az*e*(w/2 + 1.1) + dz*o; if(!nearRoad(bx, bz, 0)) bol.push([bx, bz]); }
-  }
-  const bg = new THREE.CylinderGeometry(.11, .14, .85, 8); bg.translate(0, .42, 0);
-  const bm = new THREE.InstancedMesh(bg, flat(0xd6d3cc, {roughness:.7}), Math.max(1, bol.length)); bm.count = bol.length;
-  bol.forEach(([x, z], i) => { tmp.position.set(x, .6, z); tmp.rotation.set(0, 0, 0); tmp.scale.set(1, 1, 1); tmp.updateMatrix(); bm.setMatrixAt(i, tmp.matrix); });
-  bm.castShadow = true; scene.add(bm);
-}
-
 /* ================= night show (after the Gwangalli reference): landmark crown lights, bridge lights, sailing yachts,
    a drone light show over the Central Park lake with fireworks (20:00-20:30 and 21:00-21:30; staged, not a real schedule) ================= */
 const NIGHT = { glow: canvasTex(64, 64, (g, w, h) => { const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.25, 'rgba(255,255,255,.75)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, w, h); }) };
@@ -3223,9 +3251,9 @@ function applyTime(h){
   const t = (h-6)/12*Math.PI, el = Math.sin(t);
   if(el > -.05){
     sunDir.set(Math.cos(t), Math.max(el, .06)*1.05 + .08, .38 + el*.18).normalize();
-    sun.intensity = .25 + Math.max(el, 0)*1.15; sun.color.setHSL(.09, .9, .6 + Math.max(el,0)*.35);
+    sun.intensity = .25 + clamp(el/.6, 0, 1)*.42 + Math.max(el - .6, 0)*.2; sun.color.setHSL(.09, .9, .6 + Math.max(el,0)*.35);
   } else { sunDir.set(-.4, 1, -.3).normalize(); sun.intensity = .07; sun.color.set(0x8fa4ff); }
-  hemi.intensity = .06 + clamp(el + .15, 0, 1)*.82;   // moonlit nights: the city's own lights carry the scene
+  hemi.intensity = .06 + clamp((el + .15)/.75, 0, 1)*.37;   // moonlit nights: the city's own lights carry the scene
   const night = h < 6 || h > 18.6 ? 1 : (h < 7 ? (7-h) : (h > 17.6 ? h-17.6 : 0));
   for(const m of emissives) m.emissiveIntensity = night*(m === hqGlass ? .8 : 1.1);
   lampMat.emissiveIntensity = night > .3 ? 2.2 : 0;
