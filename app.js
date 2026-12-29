@@ -2631,7 +2631,7 @@ function updateLamps(T){
 }
 
 /* ================= vehicles ================= */
-const MAXCARS = innerWidth < 640 ? 2600 : 5200, MAXBUS = Math.max(4, Math.min(90, Math.round(MAXCARS*.03)));
+const MAXCARS = innerWidth < 640 ? 2600 : 6400, MAXBUS = Math.max(4, Math.min(90, Math.round(MAXCARS*.03)));
 const CAR_COLORS = [0xf4f4f2,0xf4f4f2,0xd9dde1,0xb8bec5,0x2a2e35,0x1d2430,0x26476e,0x8f1f1f,0xe8e8e8,0xff8c1a,0x9ab5cf,0x50585f];
 const G = (w,h,d,x,y) => { const g = new THREE.BoxGeometry(w,h,d); g.translate(x,y,0); return g; };
 // merge non-indexed geometries (position + normal)
@@ -2823,16 +2823,20 @@ function refreshLoad(){
 }
 let loadScale = 1;
 const wantCars = () => { refreshLoad(); return Math.round(loadSum*loadScale); };
+// cars missing on a road: judged by how many have come through (due), and by how many are on it; a full road takes no more
+const roomy = e => Math.max((e.want || 0)*loadScale*1.6 + 2, e.path.len*e.lanes/7*.3);      // cars a road holds before it counts as jammed
+const lack = e => { if(e.inside || e.path.len < 25) return 0;          // nobody joins inside a junction
+  const w = e.want*loadScale, d = e.due || 0, tol = 1 + (e.pm || 0)*.4; return e.n > roomy(e) ? 0 : d > tol ? d - tol + 1 + Math.max(0, w - e.n)*.5 : d < -tol ? 0 : Math.max(0, w - e.n); };
 function shortEdge(){                                         // road furthest below its volume, picked at random in proportion
   let tot = 0; for(const e of driveable){ e.n = 0; } for(const c of cars) c.e.n = (c.e.n || 0) + 1;
-  const acc = driveable.map(e => (tot += Math.max(0, e.want*loadScale - e.n))); 
+  const acc = driveable.map(e => (tot += lack(e))); 
   return () => { const r = Math.random()*tot; let lo = 0, hi = acc.length - 1; while(lo < hi){ const m = (lo + hi) >> 1; if(acc[m] < r) lo = m + 1; else hi = m; } return driveable[lo]; };
 }
 const nearCam = (x, z) => camera.position.y < 260 && Math.hypot(x - camera.position.x, z - camera.position.z) < 260;
 function spawnCar(e, initial, s0){
   const bus = busCount < MAXBUS && MAJOR.has(e.k) && Math.random() < .05;
   for(let tries=0; tries<4; tries++){
-    const lane = Math.floor(Math.random()*e.lanes), s = s0 || rnd(6, e.path.len - 6);
+    const lane = Math.floor(Math.random()*e.lanes), s = s0 || rnd(6, initial ? e.path.len - 6 : Math.max(7, e.path.len/2 - 3));   // volumes are counted at mid-road, so later arrivals join before it
     if(!initial && !s0){ const p = at(e.path, s, 0); if(nearCam(p.x, p.z)) return null; }        // nobody pops up in front of the viewer
     if(e.stop !== null && s > e.stop - 2) continue;
     if(!laneFree(e, lane, s, 14, 9)) continue;
@@ -2842,23 +2846,30 @@ function spawnCar(e, initial, s0){
     return c;
   }
 }
-function fillCars(){ cars.length = 0; busCount = 0; laneBuckets.clear(); const n = wantCars(); let pickE = shortEdge(); for(let i=0;i<n;i++){ if(i % 150 === 149) pickE = shortEdge(); spawnCar(pickE(), true); } }
+function fillCars(){ for(const e of driveable) e.due = 0; cars.length = 0; busCount = 0; laneBuckets.clear(); const n = wantCars(); let pickE = shortEdge(); for(let i=0; i < n*3 && cars.length < n*.96; i++){ if(i % 150 === 149) pickE = shortEdge(); spawnCar(pickE(), true); } }
 // keep every road at its volume: arrivals at the map edge at the counted rate, side traffic (car parks, side streets) out of sight elsewhere
 let ctlAcc = 0;
+// turning shares are not measured, so they follow from the volumes: a road that has received fewer cars than its volume is chosen more often, one with too many less
+const pull = o => Math.exp((o.due || 0)/(4 + (o.pm || 0)));
 function feedCars(dt){
   refreshLoad();
-  for(const e of entries){ e.arr = (e.arr || Math.random()) + TRF.flow(e, state.hour, state.we)*loadScale*dt/3600; if(e.arr >= 1){ if(spawnCar(e, false, 6)) e.arr -= 1; else e.arr = Math.min(e.arr, 3); } }
+  for(const e of entries){ e.arr = (e.arr || Math.random()) + TRF.flow(e, state.hour, state.we)*loadScale*dt/3600; if(e.arr >= 1){ if(spawnCar(e, false, 6)){ e.arr -= 1; e.due = (e.due || 0) - 1; } else e.arr = Math.min(e.arr, 3); } }
   ctlAcc += dt; if(ctlAcc < 1) return; const span = Math.min(ctlAcc, 3); ctlAcc = 0;
+  // signals let cars through in bunches, so the tolerance grows with the volume (pm = cars a minute)
+  for(const e of driveable){ e.pm = TRF.flow(e, state.hour, state.we)*loadScale/60; const lim = 8 + e.pm*2.5; e.due = Math.max(-lim, Math.min(lim, (e.due || 0) + e.pm*span/60)); }
   const pickE = shortEdge(), miss = wantCars() - cars.length;
-  for(let i=0, n=Math.min(60, Math.max(4, miss*.12))*span; i<n && cars.length < MAXCARS; i++){ const e = pickE(); if(e.n < e.want*loadScale) spawnCar(e, false); }
-  for(const c of cars){ const e = c.e, over = (e.n || 0) - (e.want || 0)*loadScale; if(over > 1.5 + (e.want || 0)*.15 && !e.inside && Math.random() < .10*span*over/e.n && !nearCam(c.x || 0, c.z || 0)) c.dead = true; }
+  for(let i=0, n=Math.min(60, Math.max(12, miss*.12))*span; i<n && cars.length < MAXCARS; i++){ const e = pickE(); if(lack(e) > 0 && spawnCar(e, false)){ e.n++; e.due--; } }
+  // leave into side streets: where more came through than the volume, or where a road is far over its number of cars
+  for(const c of cars){ const e = c.e; if(e.inside || !e.n) continue;
+    const before = c.s < e.path.len/2, out = (before && e.due < -1.5 - e.pm ? (-e.due - 1.5 - e.pm)*.35 : 0) + (e.n > roomy(e) + 1 ? (e.n - roomy(e) - 1)*.1 : 0);
+    if(out && Math.random() < out*span/e.n && !nearCam(c.x || 0, c.z || 0)){ c.dead = true; if(before) e.due++; } }
 }
 // at a signalled junction the whole way through it is chosen on the approach, so the driver knows the turn before the stop line
 function pickNext(c){
   const e = c.e; c.go = false; c.wait = 0;
   if(c.q && c.q.length){ c.next = c.q.shift(); c.want = null; c.mv = 0; return; }
   if(e.ways && e.ways.length){
-    const w = e.ways.map(o => (.05 + TRF.flow(o.ex, state.hour, state.we)/1000)*(o.mv === 0 ? 3 : o.mv < 0 ? .8 : 1)); let r = Math.random()*w.reduce((a, b) => a + b, 0), k = 0;
+    const w = e.ways.map(o => (.05 + TRF.flow(o.ex, state.hour, state.we)/1000)*(o.mv === 0 ? 3 : o.mv < 0 ? .8 : 1)*pull(o.ex)); let r = Math.random()*w.reduce((a, b) => a + b, 0), k = 0;
     while(k < w.length - 1 && (r -= w[k]) > 0) k++;
     const o = e.ways[k]; c.q = o.way.slice(1); c.next = o.way[0]; c.mv = o.mv; c.exit = o.ex;
     c.want = o.mv < 0 ? 0 : o.mv > 0 ? e.lanes - 1 : e.lanes > 2 && c.lane === 0 ? 1 : null; return;
@@ -2874,7 +2885,7 @@ function chooseNext(e){
     const p = o.path.pts;
     let d = Math.atan2(p[1][1]-p[0][1], p[1][0]-p[0][0]) - h; d = Math.atan2(Math.sin(d), Math.cos(d));
     if(Math.abs(d) > 2.6) return outs.length > 1 ? 0 : .03;
-    return (Math.abs(d) < .5 ? 4 : 1) * (.05 + TRF.flow(o, state.hour, state.we)/1000);
+    return (Math.abs(d) < .5 ? 4 : 1) * (.05 + TRF.flow(o, state.hour, state.we)/1000)*pull(o);
   });
   let r = Math.random()*w.reduce((a,b)=>a+b,0);
   for(let i=0;i<outs.length;i++){ r -= w[i]; if(r <= 0) return outs[i]; }
@@ -2999,7 +3010,7 @@ function stepCars(dt, T){
       const nl = Math.min(c.lane, c.next.lanes-1);
       c.prev = c.e; c.prevLat = c.lat;
       c.e = c.next; c.lane = nl; c.lat = c.e.laneOff(nl);
-      pickNext(c);
+      c.e.due = (c.e.due || 0) - 1; pickNext(c);
     }
   }
   for(let i=cars.length-1;i>=0;i--) if(cars[i].dead){ if(cars[i].bus) busCount--; cars.splice(i, 1); }
