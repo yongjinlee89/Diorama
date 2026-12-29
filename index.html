@@ -78,7 +78,7 @@ section h2{font-size:24px;margin:8px 0 10px;line-height:1.2}
     <button data-v="car" aria-pressed="false">차량 따라가기</button>
     <button data-v="ped" aria-pressed="false">보행자 시점</button>
   </div>
-  <div id="attr">© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></div>
+  <div id="attr">© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · 교통량 <a href="https://www.data.go.kr/data/15082052/fileData.do">인천광역시</a> · 신호주기 <a href="https://www.data.go.kr/data/15095520/fileData.do">인천경찰청</a></div>
   <div class="card" id="info"><h3 id="iName"></h3><p id="iBody"></p></div>
   <div class="card" id="ctrl">
     <label for="hour">시각</label>
@@ -90,6 +90,7 @@ section h2{font-size:24px;margin:8px 0 10px;line-height:1.2}
       <button data-s="20" aria-pressed="false">20×</button>
     </div>
     <button id="now">지금 시각</button>
+    <button id="we" title="평일·주말 교통량">평일</button>
     <button id="lbBtn" aria-pressed="true">라벨</button>
   </div>
 </div>
@@ -98,6 +99,7 @@ section h2{font-size:24px;margin:8px 0 10px;line-height:1.2}
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script src="detail.js"></script>
+<script src="traffic.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -24,7 +24,7 @@ async function loadData(){
   await new Promise(r => setTimeout(r, 30));
   return JSON.parse(new TextDecoder().decode(all));
 }
-loadData().then(start).catch(err => { $('load').textContent = '지도 데이터를 불러오지 못했습니다: ' + err.message; console.error(err); });
+Promise.all([loadData(), fetch('data/traffic.json').then(r => { if(!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })]).then(([d, t]) => { d.tr = t; start(d); }).catch(err => { $('load').textContent = '지도 데이터를 불러오지 못했습니다: ' + err.message; console.error(err); });
 
 function start(D){
 if($('srcDate')) $('srcDate').textContent = ` · ${D.src.split(', ')[1] || ''}`;
@@ -2550,15 +2550,6 @@ const detail = installDetail({D, scene, camera, canvasTex, groundTex, envTex, fl
 
 /* ================= signals ================= */
 const SIG = new Set(D.signals);
-const CYCLE = 70, gridRad = D.grid*Math.PI/180;
-const groupOf = (dx, dz) => { let a = Math.atan2(dz, dx) - gridRad; a = ((a % Math.PI) + Math.PI) % Math.PI; return (a < Math.PI/4 || a > 3*Math.PI/4) ? 0 : 1; };
-const sigOffset = new Map(D.signals.map(n => [n, Math.floor(((nodeXZ[n][0]*7.1 + nodeXZ[n][1]*3.7) % 9 + 9) % 9)]));
-function light(group, node, T){
-  const t = ((T + (sigOffset.get(node) || 0)) % CYCLE + CYCLE) % CYCLE;
-  if(group === 0) return t < 30 ? 'G' : t < 33 ? 'Y' : 'R';
-  return t < 35 ? 'R' : t < 65 ? 'G' : t < 68 ? 'Y' : 'R';
-}
-
 /* ================= directed lanes ================= */
 const SPEED = {motorway:22, trunk:19, primary:16.6, secondary:16.6, tertiary:13.9, primary_link:11, secondary_link:11, tertiary_link:11, residential:8.3, service:5.5, unclassified:8.3, living_street:4, motorway_link:14, trunk_link:12};
 const dEdges = [], outOf = new Map();
@@ -2569,13 +2560,11 @@ D.roads.forEach((r, i) => {
     if(r.elev){ const rp = roadPaths[i]; path.e0 = dir > 0 ? rp.e0 : rp.e1; path.e1 = dir > 0 ? rp.e1 : rp.e0; }
     const lanes = r.ow ? r.l : Math.max(1, r.l/2);
     const from = dir > 0 ? r.a : r.b, to = dir > 0 ? r.b : r.a;
-    const e = {i:dEdges.length, r:i, from, to, path, lanes, ow:r.ow, vmax:SPEED[r.k] || 8.3, k:r.k, stop:null, group:0};
+    const e = {i:dEdges.length, r:i, from, to, path, lanes, ow:r.ow, vmax:SPEED[r.k] || 8.3, k:r.k, stop:null};
     e.laneOff = lane => r.ow ? (lane + .5)*LANE - r.l*LANE/2 : (lane + .5)*LANE;
     if(SIG.has(to) && path.len > 12){
       const cross = Math.max(...deg.get(to).filter(x => x.i !== i).map(x => roadW(D.roads[x.i])), 8);
       e.stop = Math.max(path.len*.4, path.len - (Math.max(cross/2 + 2, roadW(r)*.3 + 1) + 7.2));   // just behind the stop line, which sits behind the crosswalk
-      const n = pts.length;
-      e.group = groupOf(pts[n-1][0]-pts[n-2][0], pts[n-1][1]-pts[n-2][1]);
     }
     dEdges.push(e);
     if(!outOf.has(from)) outOf.set(from, []);
@@ -2588,11 +2577,16 @@ const entries = dEdges.filter(e => onBoard(e.from) && !isMinor(e.k));
 const driveable = dEdges.filter(e => !isMinor(e.k) && e.path.len > 20);
 const laneKm = driveable.reduce((s, e) => s + e.path.len*e.lanes, 0)/1000;
 
+const TRF = installTraffic({D, TR:D.tr, dEdges, outOf, roadW, isMinor});
+dEdges.forEach(e => { if(!e.j || !e.j.ph) e.stop = null; });               // links inside one junction have no stop line of their own
 const heads = dEdges.filter(e => e.stop !== null);
 const poleM = new THREE.InstancedMesh(new THREE.CylinderGeometry(.18, .22, 7, 6), flat(0x5b6168), heads.length);
 const armM = new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1), flat(0x5b6168), heads.length);
-const boxM = new THREE.InstancedMesh(new THREE.BoxGeometry(2.2, .8, .5), flat(0x2b2f34), heads.length);
+const boxM = new THREE.InstancedMesh(new THREE.BoxGeometry(2.9, .8, .5), flat(0x2b2f34), heads.length);
 const lampM = new THREE.InstancedMesh(new THREE.SphereGeometry(.28, 10, 8), new THREE.MeshBasicMaterial({color:0xffffff}), Math.max(1, heads.length*3));
+// four-lens head as used in Korea: red, yellow, left arrow, green. Pedestrian heads stand at both ends of the crosswalk
+const arrowM = new THREE.InstancedMesh(new THREE.ShapeGeometry(new THREE.Shape([[-.27,0],[0,.24],[0,.09],[.26,.09],[.26,-.09],[0,-.09],[0,-.24]].map(q => new THREE.Vector2(q[0], q[1])))), new THREE.MeshBasicMaterial({color:0xffffff, side:THREE.DoubleSide}), Math.max(1, heads.length));
+const pedBoxM = new THREE.InstancedMesh(new THREE.BoxGeometry(.36, .78, .3), flat(0x2b2f34), Math.max(1, heads.length*2)), pedLampM = new THREE.InstancedMesh(new THREE.PlaneGeometry(.26, .28), new THREE.MeshBasicMaterial({color:0xffffff, side:THREE.DoubleSide}), Math.max(1, heads.length*4));
 heads.forEach((e, hi) => {
   const w = e.ow ? e.lanes*LANE/2 : e.lanes*LANE;
   const base = {...at(e.path, e.stop + 1, w + 1.4)};
@@ -2605,27 +2599,39 @@ heads.forEach((e, hi) => {
   tmp.scale.set(1,1,1);
   tmp.position.set(tip.x, 7.1, tip.z); tmp.rotation.set(0, yaw + Math.PI/2, 0); tmp.updateMatrix(); boxM.setMatrixAt(hi, tmp.matrix);
   for(let k=0;k<3;k++){
-    const o = (k-1)*.7, rx = -base.dz, rz = base.dx;
+    const o = [-1.05, -.35, 1.05][k], rx = -base.dz, rz = base.dx;
     tmp.position.set(tip.x + rx*o - base.dx*.3, 7.1, tip.z + rz*o - base.dz*.3); tmp.updateMatrix();
     lampM.setMatrixAt(hi*3+k, tmp.matrix);
   }
+  { const o = .35, face = Math.atan2(-base.dx, -base.dz); tmp.position.set(tip.x - base.dz*o - base.dx*.3, 7.1, tip.z + base.dx*o - base.dz*.3); tmp.rotation.set(0, face, 0); tmp.updateMatrix(); arrowM.setMatrixAt(hi, tmp.matrix); }
+  for(const side of [0, 1]){                                   // kerb to kerb across this leg, each head facing the other kerb
+    const off = side ? w + 1 : -w - 1, p = {...at(e.path, Math.min(e.path.len, e.stop + 4), off)}, f = side ? -1 : 1, fx = -p.dz*f, fz = p.dx*f, yw = Math.atan2(fx, fz), on = onCarriage(p.x, p.z) ? 0 : 1;     // no post where the median is cut away
+    tmp.scale.setScalar(on);
+    tmp.position.set(p.x, 3.1, p.z); tmp.rotation.set(0, yw, 0); tmp.updateMatrix(); pedBoxM.setMatrixAt(hi*2 + side, tmp.matrix);
+    for(const k of [0, 1]){ tmp.position.set(p.x + fx*.17, 3.28 - k*.36, p.z + fz*.17); tmp.updateMatrix(); pedLampM.setMatrixAt(hi*4 + side*2 + k, tmp.matrix); }
+    tmp.scale.setScalar(1);
+  }
 });
-scene.add(poleM, armM, boxM, lampM);
+{ const pp = new THREE.InstancedMesh(new THREE.CylinderGeometry(.05, .05, 2.8, 6), flat(0x5b6168), Math.max(1, heads.length*2)), m = new THREE.Matrix4(), v = new THREE.Vector3(); for(let i=0;i<heads.length*2;i++){ pedBoxM.getMatrixAt(i, m); v.setFromMatrixPosition(m); const k = m.elements[5]; m.makeTranslation(v.x, 1.4, v.z); if(!k) m.scale(v.set(0, 0, 0)); pp.setMatrixAt(i, m); } scene.add(pp); }
+scene.add(poleM, armM, boxM, lampM, arrowM, pedBoxM, pedLampM);
 const LAMP_ON = [new THREE.Color(0xff2a1a), new THREE.Color(0xffc21a), new THREE.Color(0x19e07a)], LAMP_OFF = new THREE.Color(0x3a3d42);
 let lastLampKey = '';
 function updateLamps(T){
   let key = '';
+  const blink = Math.floor(T*2) % 2;
   heads.forEach((e, hi) => {
-    const s = light(e.group, e.to, T); key += s;
-    lampM.setColorAt(hi*3, s === 'R' ? LAMP_ON[0] : LAMP_OFF);
-    lampM.setColorAt(hi*3+1, s === 'Y' ? LAMP_ON[1] : LAMP_OFF);
-    lampM.setColorAt(hi*3+2, s === 'G' ? LAMP_ON[2] : LAMP_OFF);
+    const a = TRF.light(e, 0), l = TRF.light(e, -1), y = a === 'Y' || (l === 'Y' && a !== 'G'), g = a === 'G', w = TRF.walk(e.j, 1 - e.ax); key += a + l + w + (w === 'B' ? blink : '');
+    lampM.setColorAt(hi*3, !g && l !== 'G' && !y || (l === 'G' && !g) ? LAMP_ON[0] : LAMP_OFF);      // left arrow alone shows with red
+    lampM.setColorAt(hi*3+1, y ? LAMP_ON[1] : LAMP_OFF);
+    lampM.setColorAt(hi*3+2, g ? LAMP_ON[2] : LAMP_OFF);
+    arrowM.setColorAt(hi, l === 'G' ? LAMP_ON[2] : LAMP_OFF);
+    for(const q of [0, 2]){ pedLampM.setColorAt(hi*4 + q, w === 'R' ? LAMP_ON[0] : LAMP_OFF); pedLampM.setColorAt(hi*4 + q + 1, w === 'G' || (w === 'B' && blink) ? LAMP_ON[2] : LAMP_OFF); }
   });
-  if(key !== lastLampKey && lampM.instanceColor){ lampM.instanceColor.needsUpdate = true; lastLampKey = key; }
+  if(key !== lastLampKey && lampM.instanceColor){ for(const m of [lampM, arrowM, pedLampM]) m.instanceColor.needsUpdate = true; lastLampKey = key; }
 }
 
 /* ================= vehicles ================= */
-const MAXCARS = Math.min(2600, Math.round(laneKm*16)), MAXBUS = Math.max(4, Math.min(90, Math.round(MAXCARS*.03)));
+const MAXCARS = innerWidth < 640 ? 2600 : 5200, MAXBUS = Math.max(4, Math.min(90, Math.round(MAXCARS*.03)));
 const CAR_COLORS = [0xf4f4f2,0xf4f4f2,0xd9dde1,0xb8bec5,0x2a2e35,0x1d2430,0x26476e,0x8f1f1f,0xe8e8e8,0xff8c1a,0x9ab5cf,0x50585f];
 const G = (w,h,d,x,y) => { const g = new THREE.BoxGeometry(w,h,d); g.translate(x,y,0); return g; };
 // merge non-indexed geometries (position + normal)
@@ -2800,7 +2806,7 @@ const VEH = (() => {
 
 const cars = [];
 let busCount = 0;
-const laneBuckets = new Map();
+const laneBuckets = {m: [], get(k){ const b = this.m[k]; return b && b.length ? b : undefined; }, add(k, c){ (this.m[k] || (this.m[k] = [])).push(c); }, clear(){ for(const b of this.m) if(b) b.length = 0; }};      // one array per lane, reused every step
 const keyOf = (e, lane) => e.i*8 + lane;
 function laneFree(e, lane, s, back=10, front=10){
   const b = laneBuckets.get(keyOf(e, lane));
@@ -2808,28 +2814,56 @@ function laneFree(e, lane, s, back=10, front=10){
   for(const c of b) if(c.s > s - back && c.s - c.len < s + front) return false;
   return true;
 }
-let edgeWeights = null;
-function weightedEdge(){
-  if(!edgeWeights){ let tot = 0; edgeWeights = driveable.map(e => (tot += e.path.len*e.lanes)); }
-  const r = Math.random()*edgeWeights[edgeWeights.length-1];
-  let lo = 0, hi = edgeWeights.length-1;
-  while(lo < hi){ const m = (lo+hi)>>1; if(edgeWeights[m] < r) lo = m+1; else hi = m; }
-  return driveable[lo];
+// how many vehicles the counted (or estimated) volume puts on each road at this hour
+let loadAt = -1, loadSum = 0, loadKey = '';
+function refreshLoad(){
+  const key = Math.floor(state.hour*30) + (state.we ? 'w' : ''); if(key === loadKey) return; loadKey = key; loadSum = 0;
+  for(const e of driveable){ e.want = Math.min(TRF.load(e, state.hour, state.we)*(e.gain || 1), e.path.len*e.lanes/9); loadSum += e.want; }
+  loadScale = Math.min(1, MAXCARS*.97/loadSum);
 }
-function spawnCar(initial){
-  const bus = busCount < MAXBUS && Math.random() < .05;
-  for(let tries=0; tries<6; tries++){
-    const e = initial ? weightedEdge() : (entries.length && Math.random() < .7 ? pick(entries) : weightedEdge());
-    if(bus && !MAJOR.has(e.k)) continue;
-    const lane = Math.floor(Math.random()*e.lanes);
-    const s = initial ? rnd(6, e.path.len - 6) : (onBoard(e.from) ? 6 : rnd(6, e.path.len-6));
-    if(!laneFree(e, lane, s, 14, 14)) continue;
-    const c = {e, lane, lat:e.laneOff(lane), s, v:e.vmax*.6, len: bus ? 11 : 4.5, bus, drv:rnd(.82, 1.08), next:null, lc:0, col: bus ? BUS_COLORS[Math.floor(Math.random()*4)] : CAR_COLORS[Math.floor(Math.random()*CAR_COLORS.length)]};
-    c.next = chooseNext(c.e); c.want = wantLane(c.e, c.next);
-    cars.push(c); if(bus) busCount++;
-    const k = keyOf(e, lane); if(!laneBuckets.has(k)) laneBuckets.set(k, []); laneBuckets.get(k).push(c);
+let loadScale = 1;
+const wantCars = () => { refreshLoad(); return Math.round(loadSum*loadScale); };
+function shortEdge(){                                         // road furthest below its volume, picked at random in proportion
+  let tot = 0; for(const e of driveable){ e.n = 0; } for(const c of cars) c.e.n = (c.e.n || 0) + 1;
+  const acc = driveable.map(e => (tot += Math.max(0, e.want*loadScale - e.n))); 
+  return () => { const r = Math.random()*tot; let lo = 0, hi = acc.length - 1; while(lo < hi){ const m = (lo + hi) >> 1; if(acc[m] < r) lo = m + 1; else hi = m; } return driveable[lo]; };
+}
+const nearCam = (x, z) => camera.position.y < 260 && Math.hypot(x - camera.position.x, z - camera.position.z) < 260;
+function spawnCar(e, initial, s0){
+  const bus = busCount < MAXBUS && MAJOR.has(e.k) && Math.random() < .05;
+  for(let tries=0; tries<4; tries++){
+    const lane = Math.floor(Math.random()*e.lanes), s = s0 || rnd(6, e.path.len - 6);
+    if(!initial && !s0){ const p = at(e.path, s, 0); if(nearCam(p.x, p.z)) return null; }        // nobody pops up in front of the viewer
+    if(e.stop !== null && s > e.stop - 2) continue;
+    if(!laneFree(e, lane, s, 14, 9)) continue;
+    const c = {e, lane, lat:e.laneOff(lane), s, v:e.stop === null ? e.vmax*.6 : Math.min(e.vmax*.6, Math.sqrt(7*Math.max(0, e.stop - s - 2.5))), len: bus ? 11 : 4.5, bus, drv:rnd(.82, 1.08), next:null, lc:0, col: bus ? BUS_COLORS[Math.floor(Math.random()*4)] : CAR_COLORS[Math.floor(Math.random()*CAR_COLORS.length)]};
+    pickNext(c); cars.push(c); if(bus) busCount++;
+    laneBuckets.add(keyOf(e, lane), c);
     return c;
   }
+}
+function fillCars(){ cars.length = 0; busCount = 0; laneBuckets.clear(); const n = wantCars(); let pickE = shortEdge(); for(let i=0;i<n;i++){ if(i % 150 === 149) pickE = shortEdge(); spawnCar(pickE(), true); } }
+// keep every road at its volume: arrivals at the map edge at the counted rate, side traffic (car parks, side streets) out of sight elsewhere
+let ctlAcc = 0;
+function feedCars(dt){
+  refreshLoad();
+  for(const e of entries){ e.arr = (e.arr || Math.random()) + TRF.flow(e, state.hour, state.we)*loadScale*dt/3600; if(e.arr >= 1){ if(spawnCar(e, false, 6)) e.arr -= 1; else e.arr = Math.min(e.arr, 3); } }
+  ctlAcc += dt; if(ctlAcc < 1) return; const span = Math.min(ctlAcc, 3); ctlAcc = 0;
+  const pickE = shortEdge(), miss = wantCars() - cars.length;
+  for(let i=0, n=Math.min(60, Math.max(4, miss*.12))*span; i<n && cars.length < MAXCARS; i++){ const e = pickE(); if(e.n < e.want*loadScale) spawnCar(e, false); }
+  for(const c of cars){ const e = c.e, over = (e.n || 0) - (e.want || 0)*loadScale; if(over > 1.5 + (e.want || 0)*.15 && !e.inside && Math.random() < .10*span*over/e.n && !nearCam(c.x || 0, c.z || 0)) c.dead = true; }
+}
+// at a signalled junction the whole way through it is chosen on the approach, so the driver knows the turn before the stop line
+function pickNext(c){
+  const e = c.e; c.go = false; c.wait = 0;
+  if(c.q && c.q.length){ c.next = c.q.shift(); c.want = null; c.mv = 0; return; }
+  if(e.ways && e.ways.length){
+    const w = e.ways.map(o => (.05 + TRF.flow(o.ex, state.hour, state.we)/1000)*(o.mv === 0 ? 3 : o.mv < 0 ? .8 : 1)); let r = Math.random()*w.reduce((a, b) => a + b, 0), k = 0;
+    while(k < w.length - 1 && (r -= w[k]) > 0) k++;
+    const o = e.ways[k]; c.q = o.way.slice(1); c.next = o.way[0]; c.mv = o.mv; c.exit = o.ex;
+    c.want = o.mv < 0 ? 0 : o.mv > 0 ? e.lanes - 1 : e.lanes > 2 && c.lane === 0 ? 1 : null; return;
+  }
+  c.mv = 0; c.exit = null; c.next = chooseNext(e); c.want = wantLane(e, c.next);
 }
 function chooseNext(e){
   const outs = (outOf.get(e.to) || []).filter(o => o.r !== e.r);
@@ -2840,7 +2874,7 @@ function chooseNext(e){
     const p = o.path.pts;
     let d = Math.atan2(p[1][1]-p[0][1], p[1][0]-p[0][0]) - h; d = Math.atan2(Math.sin(d), Math.cos(d));
     if(Math.abs(d) > 2.6) return outs.length > 1 ? 0 : .03;
-    return (Math.abs(d) < .5 ? 4 : 1) * (isMinor(o.k) ? .12 : 1) * (MAJOR.has(o.k) ? 1.4 : 1);
+    return (Math.abs(d) < .5 ? 4 : 1) * (.05 + TRF.flow(o, state.hour, state.we)/1000);
   });
   let r = Math.random()*w.reduce((a,b)=>a+b,0);
   for(let i=0;i<outs.length;i++){ r -= w[i]; if(r <= 0) return outs[i]; }
@@ -2855,6 +2889,9 @@ function wantLane(e, nx){
   return cr > .45 ? e.lanes - 1 : cr < -.45 ? 0 : null;
 }
 function turnAngle(a, b){
+  const m = a.ta || (a.ta = new Map()); let v = m.get(b.i); if(v === undefined) m.set(b.i, v = turnAngle0(a, b)); return v;
+}
+function turnAngle0(a, b){
   const p = a.path.pts, n = p.length, q = b.path.pts;
   const h0 = Math.atan2(p[n-1][1]-p[n-2][1], p[n-1][0]-p[n-2][0]), h1 = Math.atan2(q[1][1]-q[0][1], q[1][0]-q[0][0]);
   return Math.abs(Math.atan2(Math.sin(h1-h0), Math.cos(h1-h0)));
@@ -2894,29 +2931,42 @@ function carPose(c, s){
 }
 function rebuildBuckets(){
   laneBuckets.clear();
-  for(const c of cars){ const k = keyOf(c.e, c.lane); if(!laneBuckets.has(k)) laneBuckets.set(k, []); laneBuckets.get(k).push(c); }
+  for(const c of cars) laneBuckets.add(keyOf(c.e, c.lane), c);
+  // front to back in every lane, so each car knows its leader without searching
+  for(const b of laneBuckets.m) if(b && b.length){
+    for(let i=1;i<b.length;i++){ const c = b[i]; let k = i - 1; while(k >= 0 && b[k].s < c.s){ b[k+1] = b[k]; k--; } b[k+1] = c; }
+    b.tail = b[b.length-1]; for(let i=0;i<b.length;i++){ b[i].lead = i ? b[i-1] : null; b[i].leadE = b[i].e; b[i].leadL = b[i].lane; }
+  }
 }
 function gapAhead(c, e, lane, s){
   const b = laneBuckets.get(keyOf(e, lane));
   let gap = Infinity;
-  if(b) for(const o of b) if(o !== c && o.s > s){ const g = o.s - o.len - s; if(g < gap) gap = g; }
-  if(gap === Infinity && c.next){
+  if(c.leadE === e && c.leadL === lane && (!c.lead || (c.lead.e === e && c.lead.lane === lane && c.lead.s > s))){ if(c.lead) gap = c.lead.s - c.lead.len - s; }
+  else if(b) for(let i=0;i<b.length;i++){ const o = b[i]; if(o.s > s && o !== c){ const g = o.s - o.len - s; if(g < gap) gap = g; } }
+  if(gap === Infinity && c.next && e.path.len - s < 70){                       // the road ahead matters only within braking distance
     const nb = laneBuckets.get(keyOf(c.next, Math.min(lane, c.next.lanes-1)));
-    if(nb && nb.length){ let m = Infinity; for(const o of nb) if(o.s - o.len < m) m = o.s - o.len; gap = (e.path.len - s) + m; }
+    if(nb && nb.length){ const o = nb.tail, m = o && o.e === c.next ? o.s - o.len : Math.min(...nb.map(v => v.s - v.len)); gap = (e.path.len - s) + m; }
   }
   return gap;
 }
-function stepCars(dt, T, target){
-  rebuildBuckets();
+function stepCars(dt, T){
+  TRF.tick(T, state.hour); if(!dt) return; rebuildBuckets();
   const ACC = 2.2, BRK = 4.5;
   for(const c of cars){
     const e = c.e;
     let gap = gapAhead(c, e, c.lane, c.s);
     let stopGap = Infinity;
     if(e.stop !== null && c.s < e.stop + .5){
-      const st = light(e.group, e.to, T), toStop = e.stop - c.s;
-      if(st === 'R' || (st === 'Y' && toStop > c.v*c.v/(2*BRK) + 1)) stopGap = toStop + 1.5;
+      const st = TRF.light(e, c.mv), toStop = e.stop - c.s;
+      if(!c.go && (st === 'R' || (st === 'Y' && toStop > c.v*c.v/(2*BRK) + 1))){
+        stopGap = toStop + 1.5;
+        // right turn on red: full stop first (Road Traffic Act rule since 2023), then go when the road is clear and nobody has the walk signal
+        if(c.mv > 0 && toStop < 5 && c.v < .3){ c.wait += dt; if(c.wait > 1.5 && c.exit && TRF.walk(e.j, 1 - e.ax) !== 'G' && laneFree(c.exit, Math.min(c.lane, c.exit.lanes - 1), 4, 14, 10)) c.go = true; }
+      } else if(toStop < 25 && c.exit){                       // do not enter while the way out is full
+        const b = laneBuckets.get(keyOf(c.exit, Math.min(c.lane, c.exit.lanes - 1))); if(b && b.some(o => o.s - o.len < 7 && o.v < 1.5)) stopGap = toStop + 1.5; }
     }
+    // the signal of the road ahead is seen before driving onto it (short links have their stop line just behind the junction)
+    const nx = c.next; if(nx && nx.stop !== null){ const far = e.path.len - c.s + nx.stop; if(far < 60 && TRF.light(nx, 0) !== 'G' && far > c.v*c.v/(2*BRK) + 1) stopGap = Math.min(stopGap, far + 1.5); }
     const vmax = e.vmax*c.drv*(c.bus ? .85 : 1);
     c.lc -= dt;
     if(e.lanes > 1 && c.lc <= 0 && gap < 30 && gap < stopGap && c.v < vmax*.8 && e.path.len - c.s > 25){
@@ -2932,24 +2982,24 @@ function stepCars(dt, T, target){
     // move over early to the lane the coming turn needs
     if(c.want !== null && c.want !== undefined && c.want !== c.lane && c.lc <= 0){
       const left = e.path.len - c.s;
-      if(left > 12 && left < 120){ const nl = c.lane + Math.sign(c.want - c.lane); if(laneFree(e, nl, c.s, 7, 6)){ c.lane = nl; c.lc = 2.5; gap = gapAhead(c, e, nl, c.s); } }
+      if(left > 12 && left < 160){ const nl = c.lane + Math.sign(c.want - c.lane); if(laneFree(e, nl, c.s, 7, 6)){ c.lane = nl; c.lc = 2.5; gap = gapAhead(c, e, nl, c.s); } }
     }
     gap = Math.min(gap, stopGap);
     // ease off before a turn so the car rolls through the junction instead of braking inside it
     let vTurn = vmax;
-    if(c.next){ const ta = turnAngle(e, c.next), left = e.path.len - c.s; if(ta > .35 && left < 35) vTurn = Math.max(5.5, vmax - (vmax - (ta > 1.2 ? 5.5 : 8))*(1 - left/35)); }
+    if(c.next){ const left = e.path.len - c.s, ta = left < 35 ? turnAngle(e, c.next) : 0; if(ta > .35) vTurn = Math.max(5.5, vmax - (vmax - (ta > 1.2 ? 5.5 : 8))*(1 - left/35)); }
     const vt = Math.min(vmax, vTurn, Math.sqrt(2*BRK*Math.max(0, gap - 2.5)*.8));
     c.v = vt > c.v ? Math.min(vt, c.v + ACC*dt) : Math.max(vt, c.v - BRK*2*dt);
     if(gap < .6) c.v = Math.max(0, c.v - BRK*3*dt);
-    c.s += c.v*dt;
+    const s0 = c.s, mid = e.path.len/2; c.s += c.v*dt; if(s0 < mid && c.s >= mid) e.cnt++;
     c.lat += (e.laneOff(c.lane) - c.lat)*Math.min(1, dt*1.5);
     if(c.s >= e.path.len){
-      if(!c.next || cars.length > target*1.03){ c.dead = true; continue; }
+      if(!c.next){ c.dead = true; continue; }
       c.s -= e.path.len;
       const nl = Math.min(c.lane, c.next.lanes-1);
       c.prev = c.e; c.prevLat = c.lat;
       c.e = c.next; c.lane = nl; c.lat = c.e.laneOff(nl);
-      c.next = chooseNext(c.e); c.want = wantLane(c.e, c.next);
+      pickNext(c);
     }
   }
   for(let i=cars.length-1;i>=0;i--) if(cars[i].dead){ if(cars[i].bus) busCount--; cars.splice(i, 1); }
@@ -3265,9 +3315,24 @@ function pedNext(p){
   p.s = o.atA ? 0 : (p.net === 'w' ? walkPaths : roadPaths)[o.i].len;
   return true;
 }
+// places where a footpath enters a carriageway at a signal: [s going forward, s going back, junction, axis]
+const walkGate = new Map();
+D.walks.forEach((w, i) => { const path = walkPaths[i]; if(!path || w.br) return; let a = null; const L = [];
+  for(let s=0; s<=path.len; s+=1){ const p = at(path, s, 0), on = onCarriage(p.x, p.z); if(on && a === null) a = s; if((!on || s + 1 > path.len) && a !== null){ if(s - a > 3) L.push([a, s]); a = null; } }
+  const g = []; for(const [s0, s1] of L){ const p = at(path, (s0 + s1)/2, 0), x = p.x, z = p.z, an = Math.atan2(p.dz, p.dx); let j = null, bd = 34*34; for(const q of TRF.J) if(q.ph){ let d = 1e9; for(const n of q.nodes) d = Math.min(d, (D.nodes[n][0]-x)**2 + (D.nodes[n][1]-z)**2); if(d < bd){ bd = d; j = q; } } if(j) g.push([s0, s1, j, TRF.axisOf(j, an)]); }
+  if(g.length) walkGate.set(i, g); });
+// sidewalks run on to the junction centre: hold at the kerb before it
+const kerbGate = (p, len) => { const r = D.roads[p.i], j = TRF.at.get(p.dir > 0 ? r.b : r.a); if(!j || !j.ph) return null; let c = p.dir > 0 ? r.gb : r.ga; if(c === undefined){ const n = p.dir > 0 ? r.b : r.a; c = Math.max(...deg.get(n).filter(x => x.i !== p.i).map(x => roadW(D.roads[x.i])/2), 4) + 1.5; if(p.dir > 0) r.gb = c; else r.ga = c; }
+  const q = roadPaths[p.i].pts, m = q.length, a = p.dir > 0 ? Math.atan2(q[m-1][1]-q[m-2][1], q[m-1][0]-q[m-2][0]) : Math.atan2(q[1][1]-q[0][1], q[1][0]-q[0][0]); return [p.dir > 0 ? len - c : c, j, TRF.axisOf(j, a)]; };
+function mayWalk(p, step, len){
+  if(p.net === 'w'){ const g = walkGate.get(p.i); if(g) for(const [s0, s1, j, x] of g){ const k = p.dir > 0 ? s0 - .6 : s1 + .6; if((k - p.s)*p.dir >= 0 && (k - p.s - step)*p.dir <= 0) return TRF.walk(j, x) === 'G'; } return true; }
+  const g = kerbGate(p, len); return !g || !((g[0] - p.s)*p.dir >= 0 && (g[0] - p.s - step)*p.dir <= 0) || TRF.walk(g[1], g[2]) === 'G';
+}
 function stepPeds(dt, target){
+  if(!dt) return;
   for(const p of peds){
     const len = (p.net === 'w' ? walkPaths : roadPaths)[p.i].len;
+    p.stand = !mayWalk(p, p.v*dt*p.dir, len); if(p.stand) continue;
     p.s += p.v*dt*p.dir;
     if(p.s > len || p.s < 0){ if(peds.length > target*1.03 || !pedNext(p)) p.dead = true; }
   }
@@ -3287,9 +3352,9 @@ function drawPeds(t){
     q.setFromAxisAngle(up, -Math.atan2(p.dz, p.dx));
     const lift = p.net === 'w' && walkPaths[p.i].rise ? 1.1 : (p.net === 'w' ? .63 : .72);
     const low = pos.y > .05 || lift > 1 || isPaved(pos.x, pos.z) ? 0 : lift - .16; p.lo = p.lo === undefined ? low : p.lo + (low - p.lo)*.2;      // bare ground beside the pavement
-    const ph = t*p.v*5.2 + p.ph, sw = Math.sin(ph)*.55;
+    const ph = p.stand ? Math.PI/2 : t*p.v*5.2 + p.ph, sw = p.stand ? 0 : Math.sin(ph)*.55;
     m4.compose(v3.set(pos.x, pos.y + lift - p.lo + Math.abs(Math.cos(ph))*.025, pos.z), q, one);
-    if(FOLK.put(p, m4, ph)) continue;
+    if(FOLK.put(p, m4, p.stand ? null : ph)) continue;
     farColors(k, FOLK.look(p));
     pedBody.setMatrixAt(k, m4); pedHead.setMatrixAt(k, m4); pedHair.setMatrixAt(k, m4);
     setLimb(pedLegs, k*2, m4, 0, .9, .1, sw); setLimb(pedLegs, k*2+1, m4, 0, .9, -.1, -sw);
@@ -3636,7 +3701,6 @@ function updateNight(h, realDt){
 }
 
 /* ================= time of day ================= */
-const TRAFFIC = [.16,.1,.07,.06,.08,.18,.42,.82,1,.74,.6,.62,.7,.64,.6,.64,.76,.92,1,.8,.6,.47,.36,.24];
 const FOOT    = [.05,.03,.02,.02,.03,.08,.25,.7,.9,.5,.42,.62,1,.72,.5,.5,.6,.86,.95,.8,.58,.38,.2,.1];
 const lerpProfile = (arr, h) => { const i = Math.floor(h) % 24, f = h - Math.floor(h); return arr[i]*(1-f) + arr[(i+1)%24]*f; };
 const SKY = [[0,'#0b1424'],[4.8,'#141e34'],[6,'#e9a985'],[7.3,'#cfe3ef'],[16.8,'#cfe3ef'],[18.3,'#efa477'],[19.4,'#2a3252'],[20.5,'#0b1424'],[24,'#0b1424']];
@@ -3780,27 +3844,29 @@ renderer.domElement.addEventListener('pointerup', e => {
 }
 
 /* ================= state & controls ================= */
-let state = {hour: 8.5, play: true, speed: 1, view: 'all', lb: true};
+let state = {hour: 8.5, play: true, speed: 1, view: 'all', lb: true, we: false};
 const hourEl = $('hour');
 const fmtH = h => String(Math.floor(h)).padStart(2,'0') + ':' + String(Math.floor((h%1)*60)).padStart(2,'0');
 function syncUI(){
   hourEl.value = state.hour;
-  $('play').setAttribute('aria-pressed', state.play); $('play').textContent = state.play ? '재생 중' : '정지';
+  $('play').setAttribute('aria-pressed', state.play); $('we').textContent = state.we ? '주말' : '평일'; $('play').textContent = state.play ? '재생 중' : '정지';
   document.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.s === state.speed));
   $('lbBtn').setAttribute('aria-pressed', state.lb); labelsEl.style.display = state.lb ? '' : 'none';
 }
 hourEl.addEventListener('input', () => { state.hour = +hourEl.value; });
 $('play').addEventListener('click', () => { state.play = !state.play; syncUI(); });
 document.querySelectorAll('[data-s]').forEach(b => b.addEventListener('click', () => { state.speed = +b.dataset.s; syncUI(); }));
-$('now').addEventListener('click', () => { const d = new Date(); state.hour = d.getHours() + d.getMinutes()/60; syncUI(); });
+$('now').addEventListener('click', () => { const d = new Date(); state.hour = d.getHours() + d.getMinutes()/60; state.we = d.getDay() % 6 === 0; syncUI(); });
+$('we').addEventListener('click', () => { state.we = !state.we; syncUI(); });
 $('lbBtn').addEventListener('click', () => { state.lb = !state.lb; syncUI(); });
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => state);
+let fillHour = 0, fillWe = false;
 function boot(d){
   if(d && typeof d.hour === 'number') Object.assign(state, d);
   syncUI();
-  const tc = Math.round(MAXCARS*lerpProfile(TRAFFIC, state.hour)), tp = Math.round(MAXPED*lerpProfile(FOOT, state.hour));
-  for(let i=0;i<tc;i++) spawnCar(true);
+  const tp = Math.round(MAXPED*lerpProfile(FOOT, state.hour));
+  TRF.tick(0, state.hour); updateLamps(0); fillCars(); fillHour = state.hour; fillWe = state.we;
   for(let i=0;i<tp;i++) spawnPed();
   updateTrees(camera.position); drawCars(); drawPeds(0);
   setView(state.view === 'car' || state.view === 'ped' || !VIEWS[state.view] ? 'all' : state.view);
@@ -3820,23 +3886,22 @@ const ro = new ResizeObserver(resize); ro.observe(stage); resize();
 const clock = new THREE.Clock();
 let simT = 0, spawnAcc = 0, uiAcc = 0;
 const pv = new THREE.Vector3(), look = new THREE.Vector3();
+function simStep(dt){
+  simT += dt; state.hour = (state.hour + dt/3600) % 24;
+  let dh = Math.abs(state.hour - fillHour); dh = Math.min(dh, 24 - dh); if(dh > .25 || fillWe !== state.we) fillCars();        // clock or day changed by hand
+  fillHour = state.hour; fillWe = state.we;
+  const tp = Math.round(MAXPED*lerpProfile(FOOT, state.hour)), steps = Math.max(1, Math.ceil(dt/(state.speed > 4 ? .15 : .06)));
+  for(let i=0;i<steps;i++){ stepCars(dt/steps, simT - dt + dt*(i + 1)/steps); stepPeds(dt/steps, tp); }
+  stepParking(dt, state.hour);
+  if(dt) stepBoats(dt);
+  if(dt) feedCars(dt);
+  spawnAcc += dt;
+  while(spawnAcc > .1){ spawnAcc -= .1; for(let j=0;j<6 && peds.length < tp;j++) spawnPed(); }
+}
 function frame(){
   const real = Math.min(clock.getDelta(), .05);
   const dt = state.play ? real*(reduce ? 0 : state.speed) : 0;
-  simT += dt;
-  state.hour = (state.hour + dt/3600) % 24;
-  const tc = Math.round(MAXCARS*lerpProfile(TRAFFIC, state.hour));
-  const tp = Math.round(MAXPED*lerpProfile(FOOT, state.hour));
-  const steps = Math.max(1, Math.ceil(dt/.06));
-  for(let i=0;i<steps;i++){ stepCars(dt/steps, simT, tc); stepPeds(dt/steps, tp); }
-  stepParking(dt, state.hour);
-  if(dt) stepBoats(dt);
-  spawnAcc += dt;
-  while(spawnAcc > .1){
-    spawnAcc -= .1;
-    for(let j=0;j<4 && cars.length < tc;j++) spawnCar(false);
-    for(let j=0;j<6 && peds.length < tp;j++) spawnPed();
-  }
+  simStep(dt);
   updateTrees(camera.position); detail.update(camera.position); drawCars(); drawPeds(simT); updateLamps(simT); applyTime(state.hour); updateNight(state.hour, real);
   { const tw = performance.now()/1000; waveA.offset.set(tw*.011, tw*.007); waveB.offset.set(-tw*.006, tw*.009); }
 
