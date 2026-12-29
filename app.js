@@ -2824,11 +2824,11 @@ function refreshLoad(){
 let loadScale = 1;
 const wantCars = () => { refreshLoad(); return Math.round(loadSum*loadScale); };
 // cars missing on a road: judged by how many have come through (due), and by how many are on it; a full road takes no more
-const roomy = e => Math.max((e.want || 0)*loadScale*1.6 + 2, e.path.len*e.lanes/7*.3);      // cars a road holds before it counts as jammed
-const lack = e => { if(e.inside || e.path.len < 25) return 0;          // nobody joins inside a junction
-  const w = e.want*loadScale, d = e.due || 0, tol = 1 + (e.pm || 0)*.4; return e.n > roomy(e) ? 0 : d > tol ? d - tol + 1 + Math.max(0, w - e.n)*.5 : d < -tol ? 0 : Math.max(0, w - e.n); };
+const roomy = e => Math.max((e.want || 0)*loadScale*1.6 + 2, e.path.len*e.lanes/7*.5);      // cars a road holds before it counts as jammed
+const lack = e => { if(e.inside || e.path.len < 25) return 0;          // nobody joins inside a junction, nor where the part before the count point is packed (a queue further on does not matter)
+  const w = e.want*loadScale, d = e.due || 0, tol = 1 + (e.pm || 0)*.4; return e.pre > Math.max(2, e.path.len*e.lanes/14*.5) ? 0 : d > tol ? d - tol + 1 + Math.max(0, w - e.n)*.5 : d < -tol ? 0 : Math.max(0, w - e.n); };
 function shortEdge(){                                         // road furthest below its volume, picked at random in proportion
-  let tot = 0; for(const e of driveable){ e.n = 0; } for(const c of cars) c.e.n = (c.e.n || 0) + 1;
+  let tot = 0; for(const e of driveable){ e.n = 0; e.pre = 0; } for(const c of cars){ c.e.n = (c.e.n || 0) + 1; if(c.s < c.e.path.len/2) c.e.pre = (c.e.pre || 0) + 1; }
   const acc = driveable.map(e => (tot += lack(e))); 
   return () => { const r = Math.random()*tot; let lo = 0, hi = acc.length - 1; while(lo < hi){ const m = (lo + hi) >> 1; if(acc[m] < r) lo = m + 1; else hi = m; } return driveable[lo]; };
 }
@@ -2857,19 +2857,20 @@ function feedCars(dt){
   ctlAcc += dt; if(ctlAcc < 1) return; const span = Math.min(ctlAcc, 3); ctlAcc = 0;
   // signals let cars through in bunches, so the tolerance grows with the volume (pm = cars a minute)
   for(const e of driveable){ e.pm = TRF.flow(e, state.hour, state.we)*loadScale/60; const lim = 8 + e.pm*2.5; e.due = Math.max(-lim, Math.min(lim, (e.due || 0) + e.pm*span/60)); }
-  const pickE = shortEdge(), miss = wantCars() - cars.length;
-  for(let i=0, n=Math.min(60, Math.max(12, miss*.12))*span; i<n && cars.length < MAXCARS; i++){ const e = pickE(); if(lack(e) > 0 && spawnCar(e, false)){ e.n++; e.due--; } }
+  const pickE = shortEdge();
+  for(let i=0, n=90*span; i<n && cars.length < MAXCARS; i++){ const e = pickE(); if(lack(e) > 0 && spawnCar(e, false)){ e.n++; e.pre++; e.due--; } }
   // leave into side streets: where more came through than the volume, or where a road is far over its number of cars
   for(const c of cars){ const e = c.e; if(e.inside || !e.n) continue;
     const before = c.s < e.path.len/2, out = (before && e.due < -1.5 - e.pm ? (-e.due - 1.5 - e.pm)*.35 : 0) + (e.n > roomy(e) + 1 ? (e.n - roomy(e) - 1)*.1 : 0);
     if(out && Math.random() < out*span/e.n && !nearCam(c.x || 0, c.z || 0)){ c.dead = true; if(before) e.due++; } }
 }
 // at a signalled junction the whole way through it is chosen on the approach, so the driver knows the turn before the stop line
-function pickNext(c){
-  const e = c.e; c.go = false; c.wait = 0;
-  if(c.q && c.q.length){ c.next = c.q.shift(); c.want = null; c.mv = 0; return; }
+const turnLane = (lane, lanes, mv) => mv < 0 ? lane === 0 : mv > 0 ? lane === lanes - 1 : true;      // left from the first lane, right from the last
+function pickNext(c, late){
+  const e = c.e; c.go = false; c.wait = 0; c.late = !!late;
+  if(!late && c.q && c.q.length){ c.next = c.q.shift(); c.want = null; c.mv = 0; return; }
   if(e.ways && e.ways.length){
-    const w = e.ways.map(o => (.05 + TRF.flow(o.ex, state.hour, state.we)/1000)*(o.mv === 0 ? 3 : o.mv < 0 ? .8 : 1)*pull(o.ex)); let r = Math.random()*w.reduce((a, b) => a + b, 0), k = 0;
+    const w = e.ways.map(o => (.05 + TRF.flow(o.ex, state.hour, state.we)/1000)*(o.mv === 0 ? 3 : o.mv < 0 ? .8 : 1)*pull(o.ex)*((late || e.path.len < 90) && !turnLane(c.lane, e.lanes, o.mv) ? 1e-6 : 1)); let r = Math.random()*w.reduce((a, b) => a + b, 0), k = 0;
     while(k < w.length - 1 && (r -= w[k]) > 0) k++;
     const o = e.ways[k]; c.q = o.way.slice(1); c.next = o.way[0]; c.mv = o.mv; c.exit = o.ex;
     c.want = o.mv < 0 ? 0 : o.mv > 0 ? e.lanes - 1 : e.lanes > 2 && c.lane === 0 ? 1 : null; return;
@@ -2968,7 +2969,9 @@ function stepCars(dt, T){
     let gap = gapAhead(c, e, c.lane, c.s);
     let stopGap = Infinity;
     if(e.stop !== null && c.s < e.stop + .5){
-      const st = TRF.light(e, c.mv), toStop = e.stop - c.s;
+      const toStop = e.stop - c.s;
+      if(toStop < 28 && !c.late && c.mv && !turnLane(c.lane, e.lanes, c.mv)) pickNext(c, true);       // did not reach the turning lane: go where this lane goes
+      const st = TRF.light(e, c.mv);
       if(!c.go && (st === 'R' || (st === 'Y' && toStop > c.v*c.v/(2*BRK) + 1))){
         stopGap = toStop + 1.5;
         // right turn on red: full stop first (Road Traffic Act rule since 2023), then go when the road is clear and nobody has the walk signal
